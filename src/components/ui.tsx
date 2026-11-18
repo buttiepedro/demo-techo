@@ -85,6 +85,7 @@ export function Button({
   type = 'button',
   disabled,
   className,
+  'aria-pressed': ariaPressed,
 }: {
   children: ReactNode
   onClick?: () => void
@@ -93,6 +94,7 @@ export function Button({
   type?: 'button' | 'submit'
   disabled?: boolean
   className?: string
+  'aria-pressed'?: boolean
 }) {
   const variants: Record<string, string> = {
     primary: 'bg-brand-600 text-white hover:bg-brand-700 shadow-sm',
@@ -109,6 +111,7 @@ export function Button({
       type={type}
       onClick={onClick}
       disabled={disabled}
+      aria-pressed={ariaPressed}
       className={cn(
         'inline-flex items-center justify-center gap-2 rounded-lg font-medium transition disabled:cursor-not-allowed disabled:opacity-50',
         variants[variant],

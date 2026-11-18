@@ -10,6 +10,7 @@ import {
 } from 'recharts'
 import { Zap, CheckCircle2, AlertCircle, Info } from 'lucide-react'
 import { PageHeader } from '../components/Layout'
+import { ConsultaICC } from '../components/ConsultaICC'
 import { Badge, Button, Card, CardHeader, Field, inputClass } from '../components/ui'
 import { useStore } from '../store/useStore'
 import { generarPlan, indicesPorPeriodo, LAG_ICC, HOY } from '../domain/finance'
@@ -97,17 +98,19 @@ export default function Indices() {
     <div>
       <PageHeader
         title="Motor de indexación · ICC"
-        subtitle="Cargá el ICC del mes en un solo lugar y el sistema recalcula automáticamente las cuotas futuras de toda la cartera."
+        subtitle="Consultá la serie oficial y probá la indexación en la cartera simulada."
       />
 
+      <ConsultaICC />
+      <h2 className="mb-3 text-base font-semibold text-slate-900">Simulación de indexación</h2>
       <div className="mb-5 flex items-start gap-3 rounded-xl border border-brand-100 bg-brand-50 px-4 py-3 text-sm text-brand-800">
         <Info className="mt-0.5 h-4 w-4 shrink-0" />
         <p>
           La cuota se ajusta con la fórmula{' '}
           <span className="font-semibold">Cuota(n) = Cuota(n−1) × (1 + ICC)</span>, usando el índice
-          con <span className="font-semibold">{LAG_ICC} meses de desfasaje</span> de publicación
-          (la cuota de junio usa el ICC de abril). Mientras el ICC es provisorio se usa el último
-          disponible y se recalcula al publicarse el definitivo.
+          con <span className="font-semibold">{LAG_ICC} meses de desfasaje</span>
+          {' '}(la cuota de junio usa el ICC de abril). La simulación usa el valor cargado para ese
+          mes, incluso si es provisorio. Si no hay un valor cargado, no aplica ajuste para esa cuota.
         </p>
       </div>
 
@@ -115,7 +118,7 @@ export default function Indices() {
         {/* Cargar ICC */}
         <div className="lg:col-span-2">
           <Card>
-            <CardHeader title="Cargar / actualizar ICC" subtitle="Un solo lugar para toda la cartera" />
+            <CardHeader title="Cargar / actualizar ICC" subtitle="Solo afecta los datos de simulación" />
             <div className="space-y-4 p-5">
               <Field label="Período">
                 <select
@@ -157,7 +160,7 @@ export default function Indices() {
 
               <Button onClick={aplicar} className="w-full">
                 <Zap className="h-4 w-4" />
-                Cargar y recalcular cartera
+                Recalcular simulación
               </Button>
 
               {resumen && (
@@ -187,7 +190,7 @@ export default function Indices() {
 
         {/* Evolución ICC */}
         <Card className="lg:col-span-3">
-          <CardHeader title="Evolución del ICC" subtitle="Variación mensual (%)" />
+          <CardHeader title="Evolución del ICC simulado" subtitle="Variación mensual (%)" />
           <div className="h-72 px-3 py-4">
             <ResponsiveContainer width="100%" height="100%">
               <LineChart data={serieChart}>
@@ -223,7 +226,7 @@ export default function Indices() {
 
       {/* Histórico de índices */}
       <Card className="mt-5">
-        <CardHeader title="Histórico de índices" subtitle={`${indices.length} períodos cargados`} />
+        <CardHeader title="Histórico de índices simulados" subtitle={`${indices.length} períodos cargados`} />
         <div className="grid grid-cols-2 gap-x-8 gap-y-1 p-4 sm:grid-cols-3 lg:grid-cols-4">
           {ordenados.map((i) => (
             <div

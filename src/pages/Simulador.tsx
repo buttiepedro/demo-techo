@@ -64,14 +64,14 @@ export default function Simulador() {
       vencimientoAdelanto: vencAdelanto,
       vencimientoPrimeraCuota: vencPrimera,
     })
-    navigate(`/familias/${id}`)
+    navigate(`/simulador/ejemplos/${id}`)
   }
 
   return (
     <div>
       <PageHeader
-        title="Simulador / Originación"
-        subtitle="Simulá un crédito y, si convence, convertilo en un crédito de la cartera."
+        title="Simulador de créditos"
+        subtitle="Probá un plan de pagos sin crear créditos en la cartera operativa."
       />
 
       <div className="grid gap-5 lg:grid-cols-5">
@@ -162,7 +162,7 @@ export default function Simulador() {
 
             <Button onClick={crear} className="w-full">
               <FileCheck2 className="h-4 w-4" />
-              Crear crédito en la cartera
+              Abrir ficha de simulación
             </Button>
           </div>
         </Card>

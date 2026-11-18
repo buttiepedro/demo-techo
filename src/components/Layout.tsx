@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { NavLink, useLocation } from 'react-router-dom'
 import type { ReactNode } from 'react'
 import {
@@ -5,26 +6,33 @@ import {
   TrendingUp,
   Calculator,
   Users,
-  RotateCcw,
   Building2,
   Plug,
+  LogOut,
+  UserCog,
+  ShieldCheck,
 } from 'lucide-react'
 import { cn } from '../lib/cn'
-import { fmtDate } from '../lib/format'
-import { HOY } from '../domain/finance'
-import { useStore } from '../store/useStore'
-
-const NAV = [
-  { to: '/', label: 'Dashboard', icon: LayoutDashboard, end: true },
-  { to: '/indices', label: 'Índices ICC', icon: TrendingUp, end: false },
-  { to: '/simulador', label: 'Simulador', icon: Calculator, end: false },
-  { to: '/familias', label: 'Familias', icon: Users, end: false },
-  { to: '/odoo', label: 'Integración Odoo', icon: Plug, end: false },
-]
+import { useAuthStore } from '../store/useAuthStore'
+import { PerfilModal } from './PerfilModal'
 
 export function Layout({ children }: { children: ReactNode }) {
-  const resetDemo = useStore((s) => s.resetDemo)
   const location = useLocation()
+  const { user, logout } = useAuthStore()
+  const [perfilAbierto, setPerfilAbierto] = useState(false)
+
+  const esAdmin = user?.rol === 'admin'
+
+  const NAV = [
+    { to: '/', label: 'Dashboard', icon: LayoutDashboard, end: true },
+    { to: '/indices', label: 'Índices ICC', icon: TrendingUp, end: false },
+    { to: '/simulador', label: 'Simulador', icon: Calculator, end: false },
+    { to: '/familias', label: 'Familias', icon: Users, end: false },
+    { to: '/odoo', label: 'Integración Odoo', icon: Plug, end: false },
+    ...(esAdmin
+      ? [{ to: '/usuarios', label: 'Gestión Usuarios', icon: ShieldCheck, end: false }]
+      : []),
+  ]
 
   return (
     <div className="flex min-h-screen">
@@ -36,7 +44,7 @@ export function Layout({ children }: { children: ReactNode }) {
           </div>
           <div>
             <div className="text-sm font-semibold text-white">Central de Deudores</div>
-            <div className="text-[11px] text-brand-300">Gestión de cobros · FS</div>
+            <div className="text-[11px] text-brand-300">TECHO · Microcréditos</div>
           </div>
         </div>
 
@@ -64,18 +72,51 @@ export function Layout({ children }: { children: ReactNode }) {
           })}
         </nav>
 
-        <div className="space-y-3 px-4 pb-5">
-          <button
-            onClick={resetDemo}
-            className="flex w-full items-center justify-center gap-2 rounded-lg border border-white/10 px-3 py-2 text-xs font-medium text-brand-200 transition hover:bg-white/5 hover:text-white"
-          >
-            <RotateCcw className="h-3.5 w-3.5" />
-            Reiniciar demo
-          </button>
-          <div className="rounded-lg bg-white/5 px-3 py-2 text-[11px] text-brand-300">
-            Fecha del sistema
-            <div className="font-semibold text-white">{fmtDate(HOY)}</div>
-          </div>
+        <div className="px-4 pb-5">
+          {user && (
+            <div className="rounded-xl bg-white/5 p-3 text-xs">
+              <div className="flex items-center justify-between text-brand-300">
+                <span className="text-[10px] uppercase tracking-wider">Sesión activa</span>
+                <div className="flex items-center gap-2">
+                  <button
+                    onClick={() => setPerfilAbierto(true)}
+                    title="Editar mis datos"
+                    className="text-brand-300 transition hover:text-white"
+                  >
+                    <UserCog className="h-3.5 w-3.5" />
+                  </button>
+                  <button
+                    onClick={logout}
+                    title="Cerrar sesión"
+                    className="text-brand-300 transition hover:text-white"
+                  >
+                    <LogOut className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              </div>
+              <div
+                onClick={() => setPerfilAbierto(true)}
+                className="mt-2 flex cursor-pointer items-center gap-2.5 rounded-lg transition hover:opacity-90"
+              >
+                <span
+                  className={cn(
+                    'flex h-7 w-7 shrink-0 items-center justify-center rounded-full font-semibold',
+                    user.rol === 'admin'
+                      ? 'bg-blue-600 text-white'
+                      : 'bg-orange-500 text-white',
+                  )}
+                >
+                  {user.nombre.charAt(0)}
+                </span>
+                <div className="min-w-0 flex-1">
+                  <div className="truncate font-semibold text-white">{user.nombre}</div>
+                  <div className="truncate text-[11px] text-brand-300">
+                    {user.rol === 'admin' ? 'Administrador' : 'Ejecutivo/a'}
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
         </div>
       </aside>
 
@@ -83,6 +124,9 @@ export function Layout({ children }: { children: ReactNode }) {
       <main key={location.pathname} className="ml-64 flex-1 px-8 py-7">
         <div className="mx-auto max-w-7xl">{children}</div>
       </main>
+
+      {/* Modal Perfil */}
+      <PerfilModal isOpen={perfilAbierto} onClose={() => setPerfilAbierto(false)} />
     </div>
   )
 }

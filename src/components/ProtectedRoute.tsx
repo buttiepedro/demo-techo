@@ -1,0 +1,38 @@
+import { useEffect } from 'react'
+import { Navigate, useLocation } from 'react-router-dom'
+import { useAuthStore } from '../store/useAuthStore'
+import { HouseLoader } from './HouseLoader'
+
+interface ProtectedRouteProps {
+  children: JSX.Element
+  allowedRoles?: ('admin' | 'ejecutivo')[]
+}
+
+export function ProtectedRoute({ children, allowedRoles }: ProtectedRouteProps) {
+  const { token, user, checkAuth } = useAuthStore()
+  const location = useLocation()
+
+  useEffect(() => {
+    if (token && !user && !useAuthStore.getState().loading) {
+      void checkAuth()
+    }
+  }, [token, user, checkAuth])
+
+  if (!token) {
+    return <Navigate to="/login" state={{ from: location }} replace />
+  }
+
+  if (!user) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-slate-50">
+        <HouseLoader size="lg" text="Iniciando sesión en TECHO…" />
+      </div>
+    )
+  }
+
+  if (allowedRoles && !allowedRoles.includes(user.rol)) {
+    return <Navigate to="/" replace />
+  }
+
+  return children
+}

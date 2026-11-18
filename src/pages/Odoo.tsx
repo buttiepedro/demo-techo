@@ -68,7 +68,7 @@ export default function Odoo() {
     <div>
       <PageHeader
         title="Integración con Odoo"
-        subtitle="Cada cuota y cada cobranza se reflejan como factura, pago y asiento contable en Odoo."
+        subtitle="Simulación del flujo de facturas, pagos y asientos. No se conecta a Odoo ni usa la cartera operativa."
         actions={
           <Button onClick={sincronizar} disabled={syncing || pendientes === 0}>
             <RefreshCw className={cn('h-4 w-4', syncing && 'animate-spin')} />
@@ -85,7 +85,7 @@ export default function Odoo() {
       <div className="mb-5 flex flex-wrap items-center gap-4 rounded-xl border border-violet-200 bg-violet-50 px-4 py-3 text-sm">
         <span className="flex items-center gap-2 font-medium text-violet-800">
           <Plug className="h-4 w-4" />
-          Conectado a Odoo 17
+          Odoo 17 · Conexión simulada
         </span>
         <span className="text-violet-600">Base: fs-demo.odoo.com</span>
         <span className="text-violet-600">API: JSON-RPC</span>

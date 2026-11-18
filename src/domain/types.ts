@@ -18,7 +18,7 @@ export type MedioPago = 'efectivo' | 'transferencia' | 'mercadopago'
 export interface IndiceICC {
   periodo: string   // 'YYYY-MM'
   valor: number     // variación mensual, ej. 0.042 = 4,2%
-  definitivo: boolean // false = provisorio (último disponible), true = publicado definitivo
+  definitivo: boolean // false = provisorio, true = definitivo
 }
 
 export interface Pago {
@@ -26,26 +26,40 @@ export interface Pago {
   fecha: string       // ISO 'YYYY-MM-DD'
   monto: number
   medio: MedioPago
-  cuotaRef: string    // a qué línea del plan se imputa (ej. 'C-3' o 'A-1')
+  cuotaRef: string    // a qué línea del plan se imputó por FIFO (ej. 'C-3' o 'A-1')
   nota?: string
+  comprobanteUrl?: string
+  cargadoPor?: string // Usuario que cargó el pago (auditoría)
+}
+
+export interface NotaFamilia {
+  id: string
+  fecha: string       // ISO 'YYYY-MM-DD HH:mm'
+  texto: string
+  autor: string       // Nombre del ejecutivo que escribe la nota
 }
 
 export interface Credito {
   id: string
   familia: string
+  telefono?: string
+  barrio?: string
   modeloVivienda: string
   montoTotal: number
   adelantoPct: number       // 0.25
   adelantoCuotas: number    // 1..6
   plazoCuotas: number       // 1..24
   tasaAnual: number         // 0.10
+  diaVencimiento: 5 | 10 | 20 // Vencimiento fijo pactado con la familia
+  ejecutivoAsignado: string  // 'Rodrigo (Ejecutivo)' | 'Julieta (Ejecutiva)'
   vencimientoAdelanto: string       // ISO de la 1ª cuota del adelanto
   vencimientoPrimeraCuota: string   // ISO de la 1ª cuota del crédito
   scoringTIRR?: number
   pagos: Pago[]
+  notas?: NotaFamilia[]     // Bitácora / Timeline de cobranza y promesas de pago
 }
 
-// ===== Líneas de plan calculadas (derivadas, no se persisten) =====
+// ===== Líneas de plan calculadas (derivadas) =====
 
 export interface PlanLinea {
   ref: string           // 'A-1' (adelanto) | 'C-3' (cuota)
@@ -53,9 +67,9 @@ export interface PlanLinea {
   nro: number
   periodo: string       // 'YYYY-MM'
   vencimiento: string   // ISO
-  montoBase: number     // valor sin indexar (cuota 1 del francés)
+  montoBase: number     // valor sin indexar
   factorICC: number     // factor acumulado de indexación
-  monto: number         // valor esperado actual (montoBase * factorICC)
+  monto: number         // valor esperado actual
   pagado: number
   saldo: number
   estado: EstadoCuota
@@ -70,5 +84,5 @@ export interface PlanCredito {
   totalPagado: number
   saldoTotal: number
   adelantoCompleto: boolean
-  fechaFinEstimada: string | null  // gatillo de construcción
+  fechaFinEstimada: string | null
 }

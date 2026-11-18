@@ -1,0 +1,59 @@
+services:
+  # Base de datos PostgreSQL
+  db:
+    image: postgres:16-alpine
+    container_name: techo-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: techo_user
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?Configurá POSTGRES_PASSWORD en .env}"
+      POSTGRES_DB: techo_db
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U techo_user -d techo_db"]
+      interval: 3s
+      timeout: 3s
+      retries: 5
+
+  # Backend Flask (API)
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: techo-backend
+    restart: unless-stopped
+    environment:
+      - PORT=5000
+      - DATABASE_URL=postgresql+psycopg2://techo_user:${POSTGRES_PASSWORD:?Configurá POSTGRES_PASSWORD en .env}@db:5432/techo_db
+      - SECRET_KEY=${SECRET_KEY:?Configurá SECRET_KEY en .env}
+      - JWT_SECRET_KEY=${JWT_SECRET_KEY:?Configurá JWT_SECRET_KEY en .env}
+      - SEED_DEMO_USERS=${SEED_DEMO_USERS:-0}
+      - INDEC_API_URL=${INDEC_API_URL:-}
+      - INDEC_API_KEY=${INDEC_API_KEY:-}
+    ports:
+      - "5000:5000"
+    depends_on:
+      db:
+        condition: service_healthy
+    volumes:
+      - ./backend/app:/app/app
+
+  # Frontend React + Vite servido con Nginx
+  frontend:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: techo-frontend
+    restart: unless-stopped
+    environment:
+      - PORT=80
+    ports:
+      - "80:80"
+    depends_on:
+      - backend
+
+volumes:
+  postgres-data:

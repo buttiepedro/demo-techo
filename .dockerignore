@@ -4,6 +4,8 @@ dist
 .gitignore
 .vite
 *.local
+.env
+.env.*
 Dockerfile
 .dockerignore
 npm-debug.log*
