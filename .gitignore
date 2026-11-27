@@ -7,7 +7,7 @@ dist-ssr
 npm-debug.log*
 pnpm-debug.log*
 .env
-.env.*
+.env
 __pycache__/
 *.py[cod]
 backend/instance/
