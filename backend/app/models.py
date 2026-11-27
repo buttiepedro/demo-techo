@@ -45,3 +45,18 @@ class RefreshToken(db.Model):
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
 
     user = db.relationship('User', backref=db.backref('refresh_tokens', lazy=True))
+
+
+class TasaPunitorio(db.Model):
+    __tablename__ = 'tasas_punitorio'
+    __table_args__ = (
+        db.CheckConstraint('tasa_anual_pct >= 0 AND tasa_anual_pct < 10000'),
+        db.Index('ix_tasas_punitorio_vigencia_id', 'vigencia_desde', 'id'),
+    )
+
+    id = db.Column(db.Integer, primary_key=True)
+    tasa_anual_pct = db.Column(db.Numeric(8, 4), nullable=False)
+    vigencia_desde = db.Column(db.Date, nullable=False)
+    autor_id = db.Column(db.ForeignKey('users.id'), nullable=False)
+    autor_nombre = db.Column(db.String(100), nullable=False)
+    creado_at = db.Column(db.DateTime(timezone=True), nullable=False)

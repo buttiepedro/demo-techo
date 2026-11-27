@@ -38,6 +38,31 @@ services:
     depends_on:
       db:
         condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:5000/api/health', timeout=3)"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+    volumes:
+      - ./backend/app:/app/app
+
+  icc-scheduler:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    command: ["python", "-c", "from app.icc_store import ejecutar_programador; ejecutar_programador()"]
+    environment:
+      - DATABASE_URL=postgresql+psycopg2://techo_user:${POSTGRES_PASSWORD:?Configurá POSTGRES_PASSWORD en .env}@db:5432/techo_db
+      - SECRET_KEY=${SECRET_KEY:?Configurá SECRET_KEY en .env}
+      - JWT_SECRET_KEY=${JWT_SECRET_KEY:?Configurá JWT_SECRET_KEY en .env}
+      - INDEC_API_URL=${INDEC_API_URL:-}
+      - INDEC_API_KEY=${INDEC_API_KEY:-}
+    depends_on:
+      db:
+        condition: service_healthy
+      backend:
+        condition: service_healthy
     volumes:
       - ./backend/app:/app/app
 

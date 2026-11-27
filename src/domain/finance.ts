@@ -27,10 +27,10 @@ export function montoFinanciado(c: Credito): number {
 /**
  * Valor de la primera cuota por sistema francés (RF-02).
  *   cuota = P · i·(1+i)^n / ((1+i)^n − 1)
- * con i = tasa anual / 12 y n = cantidad de cuotas.
+ * con i = (1 + tasa anual efectiva)^(1/12) − 1 y n = cantidad de cuotas.
  */
 export function cuotaFrancesa(P: number, tasaAnual: number, n: number): number {
-  const i = tasaAnual / 12
+  const i = Math.expm1(Math.log1p(tasaAnual) / 12)
   if (i === 0) return P / n
   const factor = (i * Math.pow(1 + i, n)) / (Math.pow(1 + i, n) - 1)
   return P * factor

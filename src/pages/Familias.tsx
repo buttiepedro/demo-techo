@@ -76,6 +76,7 @@ export default function Familias() {
                     <div className="font-semibold tabular-nums text-slate-800">
                       {fmtCentavos(c.saldoTotalCentavos)}
                     </div>
+                    {c.tieneCuotasSinICC && <div className="text-xs text-amber-700">Incluye cuotas base sin ICC</div>}
                   </div>
                   <div className="text-right">
                     <div className="text-xs text-slate-400">Primera cuota impaga</div>

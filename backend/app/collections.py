@@ -1,5 +1,7 @@
 from calendar import monthrange
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
+from decimal import Decimal, InvalidOperation
+import re
 from zoneinfo import ZoneInfo
 
 import click
@@ -7,6 +9,7 @@ from flask.cli import with_appcontext
 from sqlalchemy import select
 
 from app.models import User, db
+from app.finance import plan_frances
 
 
 class CreditoCobranza(db.Model):
@@ -45,6 +48,22 @@ class EntradaBitacora(db.Model):
     fecha_prometida = db.Column(db.Date)
 
 
+class SeguimientoMora(db.Model):
+    __tablename__ = 'seguimientos_mora'
+    __table_args__ = (
+        db.CheckConstraint("estado IN ('sin_contacto', 'en_contacto', 'negociacion', 'incumplimiento')"),
+        db.Index('ix_seguimientos_mora_credito_id_id', 'credito_id', 'id'),
+    )
+
+    id = db.Column(db.Integer, primary_key=True)
+    credito_id = db.Column(db.ForeignKey('creditos_cobranza.id'), nullable=False)
+    autor_id = db.Column(db.ForeignKey('users.id'), nullable=False)
+    autor_nombre = db.Column(db.String(100), nullable=False)
+    creado_at = db.Column(db.DateTime(timezone=True), nullable=False)
+    estado = db.Column(db.String(20), nullable=False)
+    detalle = db.Column(db.String(1000), nullable=False)
+
+
 class CuotaCobranza(db.Model):
     __tablename__ = 'cuotas_cobranza'
     __table_args__ = (
@@ -59,10 +78,71 @@ class CuotaCobranza(db.Model):
     vencimiento = db.Column(db.Date, nullable=False)
     monto_centavos = db.Column(db.BigInteger, nullable=False)
     pagado_centavos = db.Column(db.BigInteger, nullable=False, default=0)
+    componente = db.relationship('ComponenteCuota', uselist=False, lazy='selectin', viewonly=True)
+    fijacion_icc = db.relationship('FijacionICC', uselist=False, lazy='selectin')
+    precancelacion = db.relationship(
+        'Precancelacion', foreign_keys='Precancelacion.cuota_id', back_populates='cuota', uselist=False, lazy='selectin',
+    )
 
     @property
     def saldo(self):
         return self.monto_centavos - self.pagado_centavos
+
+
+class DecisionPunitorio(db.Model):
+    __tablename__ = 'decisiones_punitorio'
+    __table_args__ = (db.Index('ix_decisiones_punitorio_cuota_id_id', 'cuota_id', 'id'),)
+
+    id = db.Column(db.Integer, primary_key=True)
+    cuota_id = db.Column(db.ForeignKey('cuotas_cobranza.id'), nullable=False)
+    autor_id = db.Column(db.ForeignKey('users.id'), nullable=False)
+    autor_nombre = db.Column(db.String(100), nullable=False)
+    creado_at = db.Column(db.DateTime(timezone=True), nullable=False)
+    habilitado = db.Column(db.Boolean, nullable=False)
+    detalle = db.Column(db.String(1000), nullable=False)
+    cuota = db.relationship(CuotaCobranza)
+
+
+class ActivacionPunitorio(db.Model):
+    __tablename__ = 'activaciones_punitorio'
+
+    decision_id = db.Column(db.ForeignKey('decisiones_punitorio.id'), primary_key=True)
+    tasa_id = db.Column(db.ForeignKey('tasas_punitorio.id'), nullable=False)
+    tasa_anual_pct = db.Column(db.Numeric(8, 4), nullable=False)
+    decision = db.relationship(DecisionPunitorio)
+
+
+class PlanFinanciero(db.Model):
+    __tablename__ = 'planes_financieros'
+    __table_args__ = (
+        db.CheckConstraint('capital_centavos > 0'),
+        db.CheckConstraint('tasa_anual BETWEEN 0 AND 1'),
+        db.CheckConstraint('plazo BETWEEN 1 AND 360'),
+    )
+
+    id = db.Column(db.Integer, primary_key=True)
+    credito_id = db.Column(db.ForeignKey('creditos_cobranza.id'), nullable=False, unique=True)
+    capital_centavos = db.Column(db.BigInteger, nullable=False)
+    tasa_anual = db.Column(db.Numeric(12, 10), nullable=False)
+    plazo = db.Column(db.SmallInteger, nullable=False)
+    creado_at = db.Column(db.DateTime(timezone=True), nullable=False)
+    version = db.Column(db.String(40), nullable=False, default='frances-tea-v1')
+    componentes = db.relationship('ComponenteCuota', order_by='ComponenteCuota.numero')
+
+
+class ComponenteCuota(db.Model):
+    __tablename__ = 'componentes_cuota'
+    __table_args__ = (
+        db.UniqueConstraint('plan_id', 'numero'),
+        db.CheckConstraint('numero > 0 AND capital_centavos > 0 AND interes_centavos >= 0'),
+    )
+
+    cuota_id = db.Column(db.ForeignKey('cuotas_cobranza.id'), primary_key=True)
+    plan_id = db.Column(db.ForeignKey('planes_financieros.id'), nullable=False)
+    numero = db.Column(db.SmallInteger, nullable=False)
+    capital_centavos = db.Column(db.BigInteger, nullable=False)
+    interes_centavos = db.Column(db.BigInteger, nullable=False)
+    cuota = db.relationship(CuotaCobranza)
 
 
 class Cobro(db.Model):
@@ -84,6 +164,8 @@ class Cobro(db.Model):
 
     medios = db.relationship('MedioCobro', order_by='MedioCobro.id', cascade='all, delete-orphan')
     imputaciones = db.relationship('ImputacionCobro', order_by='ImputacionCobro.id', cascade='all, delete-orphan')
+    imputaciones_punitorio = db.relationship('ImputacionPunitorio', order_by='ImputacionPunitorio.id', cascade='all, delete-orphan')
+    precancelacion = db.relationship('Precancelacion', uselist=False)
 
 
 class MedioCobro(db.Model):
@@ -109,6 +191,40 @@ class ImputacionCobro(db.Model):
     cuota_id = db.Column(db.ForeignKey('cuotas_cobranza.id'), nullable=False)
     monto_centavos = db.Column(db.BigInteger, nullable=False)
     cuota = db.relationship(CuotaCobranza)
+
+
+class ImputacionPunitorio(db.Model):
+    __tablename__ = 'imputaciones_punitorio'
+    __table_args__ = (
+        db.UniqueConstraint('cobro_id', 'cuota_id'),
+        db.CheckConstraint('monto_centavos > 0'),
+    )
+
+    id = db.Column(db.Integer, primary_key=True)
+    cobro_id = db.Column(db.ForeignKey('cobros.id'), nullable=False)
+    cuota_id = db.Column(db.ForeignKey('cuotas_cobranza.id'), nullable=False)
+    monto_centavos = db.Column(db.BigInteger, nullable=False)
+    cuota = db.relationship(CuotaCobranza)
+
+
+class Precancelacion(db.Model):
+    __tablename__ = 'precancelaciones'
+    __table_args__ = (
+        db.CheckConstraint('cuotas_pendientes > 0 AND monto_centavos > 0 AND ahorro_centavos >= 0'),
+    )
+
+    cobro_id = db.Column(db.ForeignKey('cobros.id'), primary_key=True)
+    cuota_id = db.Column(db.ForeignKey('cuotas_cobranza.id'), nullable=False, unique=True)
+    cuota_actual_id = db.Column(db.ForeignKey('cuotas_cobranza.id'), nullable=False)
+    fecha_cotizacion = db.Column(db.Date, nullable=False)
+    cuota_actual_centavos = db.Column(db.BigInteger, nullable=False)
+    monto_original_centavos = db.Column(db.BigInteger, nullable=False)
+    tasa_anual = db.Column(db.Numeric(12, 10), nullable=False)
+    cuotas_pendientes = db.Column(db.SmallInteger, nullable=False)
+    monto_centavos = db.Column(db.BigInteger, nullable=False)
+    ahorro_centavos = db.Column(db.BigInteger, nullable=False)
+    cuota = db.relationship(CuotaCobranza, foreign_keys=[cuota_id], back_populates='precancelacion')
+    cuota_actual = db.relationship(CuotaCobranza, foreign_keys=[cuota_actual_id])
 
 
 def fecha_operativa(instante=None):
@@ -149,3 +265,71 @@ def seed_cobranzas_demo():
         insertados += 1
     db.session.commit()
     click.echo(f'Créditos demo nuevos: {insertados}')
+
+
+@click.command('crear-credito-prueba')
+@click.option('--referencia', required=True, help='Identificador de prueba único; repetirlo no modifica el crédito.')
+@click.option('--familia', required=True)
+@click.option('--ejecutivo', required=True, help='Email de un ejecutivo activo existente.')
+@click.option('--capital', required=True, help='Capital financiado en pesos, sin separador de miles.')
+@click.option('--tasa-anual', required=True, help='Tasa efectiva anual en porcentaje; admite hasta 8 decimales.')
+@click.option('--plazo', required=True, type=click.IntRange(1, 360))
+@click.option('--primer-vencimiento', required=True, help='Fecha YYYY-MM-DD; día 5, 10 o 20.')
+@with_appcontext
+def crear_credito_prueba(referencia, familia, ejecutivo, capital, tasa_anual, plazo, primer_vencimiento):
+    """Crea un crédito sintético con plan francés y aplica los ICC disponibles."""
+    if not re.fullmatch(r'[A-Za-z0-9_-]{1,60}', referencia):
+        raise click.ClickException('La referencia admite hasta 60 letras, números, guiones y guiones bajos.')
+    if not familia.strip() or len(familia.strip()) > 100 or '\x00' in familia:
+        raise click.ClickException('Ingresá una familia de prueba de hasta 100 caracteres.')
+    if not re.fullmatch(r'\d{1,10}(?:[.,]\d{1,2})?', capital):
+        raise click.ClickException('Ingresá el capital en pesos con hasta dos decimales, sin separador de miles.')
+    if not re.fullmatch(r'\d{1,3}(?:[.,]\d{1,8})?', tasa_anual):
+        raise click.ClickException('Ingresá la tasa anual efectiva en porcentaje con hasta ocho decimales.')
+    try:
+        capital_centavos = int(Decimal(capital.replace(',', '.')) * 100)
+        tasa = Decimal(tasa_anual.replace(',', '.')) / 100
+        primera = date.fromisoformat(primer_vencimiento)
+        if primera.isoformat() != primer_vencimiento or primera.day not in (5, 10, 20):
+            raise ValueError('El primer vencimiento debe tener formato YYYY-MM-DD y día 5, 10 o 20.')
+        calculadas = plan_frances(capital_centavos, tasa, plazo)
+        # Validar el último mes antes de persistir cualquier dato.
+        ultimo_mes = primera.year * 12 + primera.month - 1 + plazo - 1
+        date(ultimo_mes // 12, ultimo_mes % 12 + 1, primera.day)
+    except (ValueError, InvalidOperation) as error:
+        raise click.ClickException(str(error)) from error
+
+    codigo = f'demo-plan-{referencia}'
+    if db.session.scalar(select(CreditoCobranza.id).filter_by(referencia_demo=codigo)) is not None:
+        raise click.ClickException('La referencia ya existe. No se modificó el crédito ni su plan.')
+    responsable = db.session.scalar(select(User).filter_by(email=ejecutivo, rol='ejecutivo', activo=True))
+    if responsable is None:
+        raise click.ClickException('No se encontró un ejecutivo activo con ese email.')
+
+    credito = CreditoCobranza(
+        familia=f'Familia Prueba {familia.strip()}', ejecutivo_id=responsable.id,
+        dia_vencimiento=primera.day, referencia_demo=codigo,
+    )
+    db.session.add(credito)
+    db.session.flush()
+    plan = PlanFinanciero(
+        credito_id=credito.id, capital_centavos=capital_centavos, tasa_anual=tasa, plazo=plazo,
+        creado_at=datetime.now(timezone.utc),
+    )
+    for numero, calculada in enumerate(calculadas, start=1):
+        mes = primera.year * 12 + primera.month - 1 + numero - 1
+        cuota = CuotaCobranza(
+            ref=f'C-{numero}', vencimiento=date(mes // 12, mes % 12 + 1, primera.day),
+            monto_centavos=calculada.monto_centavos,
+        )
+        credito.cuotas.append(cuota)
+        plan.componentes.append(ComponenteCuota(
+            cuota=cuota, numero=numero, capital_centavos=calculada.capital_centavos,
+            interes_centavos=calculada.interes_centavos,
+        ))
+    db.session.add(plan)
+    db.session.flush()
+    from app.icc_store import fijar_cuotas_disponibles
+    fijar_cuotas_disponibles([credito.id])
+    db.session.commit()
+    click.echo(f'Crédito de prueba #{credito.id} creado con {plazo} cuotas. No conectado a Odoo.')

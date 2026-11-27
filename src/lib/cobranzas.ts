@@ -16,7 +16,20 @@ export interface CuotaCobranza {
   montoCentavos: number
   pagadoCentavos: number
   saldoCentavos: number
+  saldoTotalCentavos: number
+  punitorios: {
+    habilitado: boolean
+    requiereConfirmacion: boolean
+    generadoCentavos: number
+    pagadoCentavos: number
+    saldoCentavos: number
+    tasaAnualPct: string | null
+    esperandoICC: boolean
+  } | null
   diasAtraso: number
+  importeFijado: boolean
+  precancelada: boolean
+  iccAplicado: { periodo: string; variacionPct: string; provisorio: boolean; fecha: string } | null
 }
 
 export interface CreditoCobranza {
@@ -31,6 +44,7 @@ export interface CreditoCobranza {
   cuotasPagadas: number
   cantidadCuotas: number
   saldoTotalCentavos: number
+  tieneCuotasSinICC: boolean
   estado: EstadoCartera
 }
 
@@ -69,12 +83,44 @@ export interface CobroRegistrado {
   saldoFavorCentavos: number
   medios: PagoPorMedio[]
   imputaciones: { cuotaRef: string; montoCentavos: number }[]
+  imputacionesPunitorio: { cuotaRef: string; montoCentavos: number }[]
+  precancelacion: CotizacionPrecancelacion | null
+}
+
+export interface CotizacionPrecancelacion {
+  fecha: string
+  cuotaActualRef: string
+  cuotaDestinoRef: string
+  vencimientoDestino: string
+  cuotaActualCentavos: number
+  montoOriginalCentavos: number
+  tasaAnualPct: string
+  cuotasPendientes: number
+  montoCentavos: number
+  ahorroCentavos: number
+}
+
+export interface NuevaPrecancelacion extends NuevoCobro {
+  cotizacion: CotizacionPrecancelacion
 }
 
 export interface DetalleCreditoCobranza {
   credito: CreditoCobranza
   cuotas: CuotaCobranza[]
   cobros: CobroRegistrado[]
+  vistaPreviaICC: {
+    cuotas: { ref: string; actualCentavos: number; estimadoCentavos: number; pagadoCentavos: number; requiereRevision: boolean }[]
+    periodoFaltante: string | null
+  } | null
+  planFinanciero: {
+    capitalCentavos: number
+    tasaAnualEfectivaPct: string
+    plazo: number
+    version: string
+    interesTotalCentavos: number
+    totalBaseCentavos: number
+    cuotas: { ref: string; capitalCentavos: number; interesCentavos: number }[]
+  } | null
 }
 
 export type NuevaEntradaBitacora = { texto: string } & (
@@ -87,6 +133,29 @@ export type EntradaBitacora = NuevaEntradaBitacora & {
   fecha: string
 }
 
+export type EstadoSeguimiento = 'sin_contacto' | 'en_contacto' | 'negociacion' | 'incumplimiento'
+export type EstadoMora = EstadoSeguimiento | 'sin_seguimiento'
+export interface EventoMora {
+  estado: EstadoSeguimiento
+  detalle: string
+  autor: { id: number; nombre: string }
+  fecha: string
+}
+export interface DecisionPunitorio {
+  cuotaRef: string
+  habilitado: boolean
+  detalle: string
+  autor: { id: number; nombre: string }
+  fecha: string
+  tasaAnualPct: string | null
+}
+export interface SeguimientoMora {
+  estado: EstadoMora
+  historial: EventoMora[]
+  punitorios: Record<string, boolean>
+  historialPunitorios: DecisionPunitorio[]
+}
+
 const solicitar = <T>(ruta: string, init?: RequestInit) => solicitarApi<T>(`/cobranzas${ruta}`, init)
 
 export const listarCartera = (signal?: AbortSignal) => solicitar<CarteraCobranza>('', { signal })
@@ -96,10 +165,20 @@ export const listarCobros = (id: number, signal?: AbortSignal) =>
   solicitar<{ cobros: CobroRegistrado[] }>(`/${id}/cobros`, { signal })
 export const registrarCobro = (id: number, datos: NuevoCobro) =>
   solicitar<{ cobro: CobroRegistrado }>(`/${id}/cobros`, { method: 'POST', body: JSON.stringify(datos) })
+export const cotizarPrecancelacion = (id: number, signal?: AbortSignal) =>
+  solicitar<{ cotizacion: CotizacionPrecancelacion }>(`/${id}/precancelacion`, { signal })
+export const registrarPrecancelacion = (id: number, datos: NuevaPrecancelacion) =>
+  solicitar<{ cobro: CobroRegistrado }>(`/${id}/precancelacion`, { method: 'POST', body: JSON.stringify(datos) })
 export const listarBitacora = (id: number, signal?: AbortSignal) =>
   solicitar<{ entradas: EntradaBitacora[] }>(`/${id}/bitacora`, { signal })
 export const registrarEntradaBitacora = (id: number, datos: NuevaEntradaBitacora) =>
   solicitar<{ entrada: EntradaBitacora }>(`/${id}/bitacora`, { method: 'POST', body: JSON.stringify(datos) })
+export const obtenerSeguimientoMora = (id: number, signal?: AbortSignal) =>
+  solicitar<SeguimientoMora>(`/${id}/seguimiento-mora`, { signal })
+export const registrarSeguimientoMora = (id: number, datos: { estado: EstadoSeguimiento; estadoAnterior: EstadoMora; detalle: string }) =>
+  solicitar<{ seguimiento: EventoMora }>(`/${id}/seguimiento-mora`, { method: 'POST', body: JSON.stringify(datos) })
+export const registrarDecisionPunitorio = (id: number, ref: string, datos: { habilitado: boolean; estadoAnterior: boolean; detalle: string }) =>
+  solicitar<{ decision: DecisionPunitorio }>(`/${id}/cuotas/${encodeURIComponent(ref)}/punitorios`, { method: 'POST', body: JSON.stringify(datos) })
 
 export function importeEnCentavos(texto: string): number {
   const partes = /^(\d{1,10})(?:[,.](\d{1,2}))?$/.exec(texto.trim())

@@ -32,9 +32,6 @@ export interface NuevoCredito {
 interface StoreState {
   indices: IndiceICC[]
   creditos: Credito[]
-  ultimoIndiceTocado: string | null
-
-  cargarICC: (periodo: string, valor: number, definitivo: boolean) => void
   /** Imputación estricta por FIFO según normativa: salda la cuota más vieja primero */
   registrarCobroFIFO: (creditoId: string, cobros: NuevoPago[]) => { pagosAplicados: number; totalMonto: number }
   /** Bitácora / Notas de seguimiento de cobranza */
@@ -52,18 +49,6 @@ const indicesIniciales = seedIndices()
 export const useStore = create<StoreState>((set, get) => ({
   indices: indicesIniciales,
   creditos: seedCreditos(indicesIniciales),
-  ultimoIndiceTocado: null,
-
-  cargarICC: (periodo, valor, definitivo) =>
-    set((state) => {
-      const existe = state.indices.some((i) => i.periodo === periodo)
-      const indices = existe
-        ? state.indices.map((i) => (i.periodo === periodo ? { ...i, valor, definitivo } : i))
-        : [...state.indices, { periodo, valor, definitivo }]
-      indices.sort((a, b) => a.periodo.localeCompare(b.periodo))
-      return { indices, ultimoIndiceTocado: periodo }
-    }),
-
   registrarCobroFIFO: (creditoId, cobros) => {
     const state = get()
     const credito = state.creditos.find((c) => c.id === creditoId)

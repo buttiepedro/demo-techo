@@ -144,7 +144,7 @@ export default function Simulador() {
               </Field>
             </div>
 
-            <Field label="Tasa anual (%) — sistema francés" hint="Configurable. Hoy 10%.">
+            <Field label="Tasa efectiva anual (%) — sistema francés" hint="Configurable por contrato. Se convierte a tasa mensual equivalente.">
               <input className={inputClass} type="number" step="0.5" value={tasa}
                 onChange={(e) => setTasa(+e.target.value)} />
             </Field>

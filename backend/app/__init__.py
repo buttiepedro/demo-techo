@@ -23,13 +23,16 @@ def create_app(config_class=Config):
     from app.routes.users import users_bp
     from app.routes.collections import cobranzas_bp
     from app.routes.icc import icc_bp
-    from app.collections import seed_cobranzas_demo
+    from app import icc_store
+    from app.collections import crear_credito_prueba, seed_cobranzas_demo
 
     app.register_blueprint(auth_bp)
     app.register_blueprint(users_bp)
     app.register_blueprint(cobranzas_bp)
     app.register_blueprint(icc_bp)
     app.cli.add_command(seed_cobranzas_demo)
+    app.cli.add_command(crear_credito_prueba)
+    app.cli.add_command(icc_store.fijar_cuotas_icc)
 
     # Health check
     @app.route('/api/health', methods=['GET'])

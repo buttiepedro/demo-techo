@@ -136,7 +136,7 @@ export default function Dashboard() {
         <Stat
           label="Saldo de cartera"
           value={importeCorto(creditos.reduce((saldo, c) => saldo + c.saldoTotalCentavos, 0))}
-          hint="Total pendiente de cobro"
+          hint="Incluye importes base de cuotas futuras aún sin ICC"
           icon={<Wallet className="h-4 w-4" />}
         />
         <Stat
@@ -288,7 +288,9 @@ export default function Dashboard() {
                     )}
 
                     <td className="px-4 py-3.5 text-right font-bold tabular-nums text-slate-900">
-                      {fmtCentavos(cuota.saldoCentavos)}
+                      {fmtCentavos(cuota.saldoTotalCentavos)}
+                      {!!cuota.punitorios?.saldoCentavos && <div className="text-[11px] font-normal text-amber-700">Incluye {fmtCentavos(cuota.punitorios.saldoCentavos)} de punitorios</div>}
+                      {!cuota.importeFijado && <div className="text-[11px] font-normal text-amber-700">Base sin ICC</div>}
                       {cuota.pagadoCentavos > 0 && (
                         <div className="text-[11px] font-normal text-emerald-600">
                           (abonado: {fmtCentavos(cuota.pagadoCentavos)})
@@ -308,7 +310,7 @@ export default function Dashboard() {
                                 : 'bg-slate-100 text-slate-600 ring-slate-200'
                         }
                       >
-                        {cuota.diasAtraso > 0 ? `${cuota.diasAtraso} días de atraso` : cuota.pagadoCentavos > 0 ? 'Parcial' : 'Pendiente'}
+                        {!cuota.importeFijado ? 'Sin fijar' : cuota.diasAtraso > 0 ? `${cuota.diasAtraso} días de atraso` : cuota.pagadoCentavos > 0 ? 'Parcial' : 'Pendiente'}
                       </Badge>
                     </td>
 

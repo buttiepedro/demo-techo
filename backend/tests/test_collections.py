@@ -1,9 +1,11 @@
 import os
 import unittest
+from datetime import date, datetime, timezone
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from threading import Barrier
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 from uuid import uuid4
 
 from flask_jwt_extended import create_access_token
@@ -77,6 +79,332 @@ class CobranzasTest(unittest.TestCase):
     def cobro(centavos):
         return {'solicitudId': str(uuid4()), 'medios': [{'medio': 'efectivo', 'montoCentavos': centavos}]}
 
+    def plan_para_precancelar(self, plazo=12):
+        resultado = self.app.test_cli_runner().invoke(args=[
+            'crear-credito-prueba', '--referencia', 'precancelacion', '--familia', 'Precancela',
+            '--ejecutivo', 'rodri@techo.org', '--capital', '3000000', '--tasa-anual', '10',
+            '--plazo', str(plazo), '--primer-vencimiento', '2026-03-10',
+        ])
+        self.assertEqual(resultado.exit_code, 0, f'{resultado.output}\n{resultado.exception!r}')
+        with self.app.app_context():
+            from app.collections import CreditoCobranza
+            credito = db.session.scalar(select(CreditoCobranza).filter_by(referencia_demo='demo-plan-precancelacion'))
+            credito.cuotas[0].monto_centavos = 25_000_000
+            db.session.commit()
+            return credito.id
+
+    def test_precancelacion_ejemplo_idempotencia_y_dos_operaciones(self):
+        credito_id = self.plan_para_precancelar()
+        ruta = f'/api/cobranzas/{credito_id}'
+        with patch('app.routes.collections.fecha_operativa', return_value=date(2026, 3, 5)), \
+                patch('app.routes.collections.datetime') as reloj:
+            reloj.now.return_value = datetime(2026, 3, 5, 12, tzinfo=timezone.utc)
+            self.assertEqual(self.client.get(f'{ruta}/precancelacion', headers=self.julieta).status_code, 404)
+            self.assertEqual(self.client.get(f'{ruta}/precancelacion', headers=self.rodrigo).status_code, 409)
+            previo = self.enviar(credito_id, self.rodrigo, self.cobro(25_000_123))
+            self.assertEqual(previo.status_code, 201, previo.json)
+            self.assertEqual(previo.json['cobro']['saldoFavorCentavos'], 123)
+            cotizacion = self.client.get(f'{ruta}/precancelacion', headers=self.rodrigo).json['cotizacion']
+            self.assertEqual(cotizacion['cuotasPendientes'], 11)
+            self.assertEqual(cotizacion['cuotaDestinoRef'], 'C-12')
+            self.assertEqual(cotizacion['montoCentavos'], 22_908_503)
+            self.assertEqual(cotizacion['ahorroCentavos'], 2_091_497)
+            datos = {**self.cobro(cotizacion['montoCentavos']), 'cotizacion': cotizacion, 'nota': 'Acuerdo'}
+            registrado = self.client.post(f'{ruta}/precancelacion', headers=self.rodrigo, json=datos)
+            self.assertEqual(registrado.status_code, 201, registrado.json)
+            self.assertEqual(registrado.json['cobro']['precancelacion'], cotizacion)
+            self.assertEqual(registrado.json['cobro']['imputaciones'], [{'cuotaRef': 'C-12', 'montoCentavos': 22_908_503}])
+            repetido = self.client.post(f'{ruta}/precancelacion', headers=self.rodrigo, json=datos)
+            self.assertEqual(repetido.status_code, 200, repetido.json)
+            self.assertEqual(repetido.json, registrado.json)
+            self.assertEqual(self.enviar(credito_id, self.rodrigo, datos).status_code, 409)
+            distinto = {**datos, 'solicitudId': str(uuid4())}
+            self.assertEqual(self.client.post(f'{ruta}/precancelacion', headers=self.rodrigo, json=distinto).status_code, 409)
+            cotizacion2 = self.client.get(f'{ruta}/precancelacion', headers=self.rodrigo).json['cotizacion']
+            self.assertEqual(cotizacion2['cuotaDestinoRef'], 'C-11')
+            self.assertEqual(cotizacion2['cuotasPendientes'], 10)
+            segunda = self.client.post(f'{ruta}/precancelacion', headers=self.rodrigo, json={
+                **self.cobro(cotizacion2['montoCentavos']), 'cotizacion': cotizacion2,
+            })
+            self.assertEqual(segunda.status_code, 201, segunda.json)
+            detalle = self.client.get(ruta, headers=self.rodrigo).json
+            self.assertEqual(detalle['cobros'][-1], previo.json['cobro'])
+            self.assertEqual(detalle['cobros'][-1]['saldoFavorCentavos'], 123)
+            self.assertTrue(detalle['cuotas'][-1]['precancelada'])
+            self.assertTrue(detalle['cuotas'][-2]['precancelada'])
+            self.assertEqual(detalle['cuotas'][-1]['saldoCentavos'], 0)
+            self.assertEqual(detalle['cuotas'][1]['pagadoCentavos'], 0)
+
+    def test_precancelacion_valida_plan_icc_pagos_y_cotizacion(self):
+        viejo = self.primer_credito(self.rodrigo)
+        self.assertEqual(self.client.get(f'/api/cobranzas/{viejo["id"]}/precancelacion', headers=self.rodrigo).status_code, 409)
+        credito_id = self.plan_para_precancelar()
+        ruta = f'/api/cobranzas/{credito_id}'
+        with patch('app.routes.collections.fecha_operativa', return_value=date(2026, 2, 5)):
+            self.assertEqual(self.client.get(f'{ruta}/precancelacion', headers=self.rodrigo).status_code, 409)
+        with patch('app.routes.collections.fecha_operativa', return_value=date(2026, 3, 5)):
+            parcial = self.enviar(credito_id, self.rodrigo, self.cobro(24_999_999))
+            self.assertEqual(parcial.status_code, 201, parcial.json)
+            self.assertEqual(self.client.get(f'{ruta}/precancelacion', headers=self.rodrigo).status_code, 409)
+            self.assertEqual(self.enviar(credito_id, self.rodrigo, self.cobro(1)).status_code, 201)
+            cotizacion = self.client.get(f'{ruta}/precancelacion', headers=self.rodrigo).json['cotizacion']
+            datos = {**self.cobro(cotizacion['montoCentavos'] - 1), 'cotizacion': cotizacion}
+            self.assertEqual(self.client.post(f'{ruta}/precancelacion', headers=self.rodrigo, json=datos).status_code, 400)
+            datos['medios'][0]['montoCentavos'] += 1
+            datos['cotizacion'] = {**cotizacion, 'cuotasPendientes': 10}
+            self.assertEqual(self.client.post(f'{ruta}/precancelacion', headers=self.rodrigo, json=datos).status_code, 409)
+            with self.app.app_context():
+                futura = db.session.scalar(select(CuotaCobranza).filter_by(credito_id=credito_id, ref='C-12'))
+                futura.pagado_centavos = 1
+                db.session.commit()
+            self.assertEqual(self.client.get(f'{ruta}/precancelacion', headers=self.rodrigo).status_code, 409)
+        with patch('app.routes.collections.fecha_operativa', return_value=date(2026, 4, 5)):
+            respuesta = self.client.get(f'{ruta}/precancelacion', headers=self.rodrigo)
+            self.assertEqual(respuesta.status_code, 409)
+            self.assertIn('ICC', respuesta.json['error'])
+
+    def test_precancelacion_con_icc_fijado_y_punitorios_anticipados(self):
+        from decimal import Decimal
+        from app.icc_store import IndiceGuardado, fijar_cuotas_disponibles
+
+        credito_id = self.plan_para_precancelar(plazo=2)
+        ruta = f'/api/cobranzas/{credito_id}'
+        with self.app.app_context():
+            db.session.add(IndiceGuardado(
+                periodo='2026-02', variacion=Decimal('5'), provisorio=True,
+                actualizado_at=datetime(2026, 3, 5, 12, tzinfo=timezone.utc),
+            ))
+            db.session.flush()
+            self.assertEqual(fijar_cuotas_disponibles([credito_id], hoy=date(2026, 3, 5)), 1)
+            db.session.commit()
+        with patch('app.routes.collections.fecha_operativa', return_value=date(2026, 3, 5)), \
+                patch('app.routes.collections.datetime') as reloj:
+            reloj.now.return_value = datetime(2026, 3, 5, 12, tzinfo=timezone.utc)
+            self.assertEqual(self.client.post('/api/icc/tasas-punitorio', headers=self.admin, json={
+                'tasaAnualPct': '33', 'vigenciaDesde': '2026-01-01',
+            }).status_code, 201)
+            activado = self.client.post(f'{ruta}/cuotas/C-2/punitorios', headers=self.rodrigo, json={
+                'habilitado': True, 'estadoAnterior': False, 'detalle': 'Activación anticipada',
+            })
+            self.assertEqual(activado.status_code, 201, activado.json)
+            self.assertEqual(self.enviar(credito_id, self.rodrigo, self.cobro(25_000_000)).status_code, 201)
+            cotizacion = self.client.get(f'{ruta}/precancelacion', headers=self.rodrigo).json['cotizacion']
+            original = cotizacion['montoOriginalCentavos']
+            pago = self.client.post(f'{ruta}/precancelacion', headers=self.rodrigo, json={
+                **self.cobro(cotizacion['montoCentavos']), 'cotizacion': cotizacion,
+            })
+            self.assertEqual(pago.status_code, 201, pago.json)
+        with self.app.app_context():
+            self.assertEqual(fijar_cuotas_disponibles([credito_id], hoy=date(2026, 5, 1)), 0)
+            cuota = db.session.scalar(select(CuotaCobranza).filter_by(credito_id=credito_id, ref='C-2'))
+            self.assertEqual(cuota.fijacion_icc.monto_fijado_centavos, original)
+            self.assertEqual(cuota.monto_centavos, cotizacion['montoCentavos'])
+            db.session.commit()
+        with patch('app.routes.collections.fecha_operativa', return_value=date(2026, 5, 1)):
+            cuota = self.client.get(ruta, headers=self.rodrigo).json['cuotas'][-1]
+            self.assertTrue(cuota['precancelada'])
+            self.assertEqual(cuota['punitorios']['saldoCentavos'], 0)
+            self.assertEqual(self.client.get(f'{ruta}/precancelacion', headers=self.rodrigo).status_code, 409)
+
+    @unittest.skipUnless(POSTGRES, 'El bloqueo de fila requiere PostgreSQL')
+    def test_precancelaciones_concurrentes_no_duplican(self):
+        credito_id = self.plan_para_precancelar()
+        ruta = f'/api/cobranzas/{credito_id}/precancelacion'
+        with patch('app.routes.collections.fecha_operativa', return_value=date(2026, 3, 5)):
+            self.assertEqual(self.enviar(credito_id, self.rodrigo, self.cobro(25_000_000)).status_code, 201)
+            cotizacion = self.client.get(ruta, headers=self.rodrigo).json['cotizacion']
+            inicio = Barrier(2, timeout=5)
+
+            def enviar():
+                inicio.wait()
+                return self.app.test_client().post(ruta, headers=self.rodrigo, json={
+                    **self.cobro(cotizacion['montoCentavos']), 'cotizacion': cotizacion,
+                })
+
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                respuestas = [pool.submit(enviar) for _ in range(2)]
+                resultados = [respuesta.result(timeout=10) for respuesta in respuestas]
+            self.assertEqual(sorted(res.status_code for res in resultados), [201, 409])
+            detalle = self.client.get(f'/api/cobranzas/{credito_id}', headers=self.rodrigo).json
+            self.assertEqual(sum(bool(c['precancelacion']) for c in detalle['cobros']), 1)
+
+    def test_crea_plan_financiero_persistente_sin_modificar_cartera_anterior(self):
+        antes = self.cartera(self.admin)
+        args = [
+            'crear-credito-prueba', '--referencia', 'frances-24', '--familia', 'Plan Francés',
+            '--ejecutivo', 'rodri@techo.org', '--capital', '5000000', '--tasa-anual', '10',
+            '--plazo', '24', '--primer-vencimiento', '2026-12-10',
+        ]
+        runner = self.app.test_cli_runner()
+        creado = runner.invoke(args=args)
+        self.assertEqual(creado.exit_code, 0, f'{creado.output}\n{creado.exception!r}')
+        nuevo = max(self.cartera(self.admin), key=lambda c: c['id'])
+        ruta = f'/api/cobranzas/{nuevo["id"]}'
+        detalle = self.app.test_client().get(ruta, headers=self.rodrigo).json
+        plan = detalle['planFinanciero']
+        self.assertEqual(plan['capitalCentavos'], 500_000_000)
+        self.assertEqual(float(plan['tasaAnualEfectivaPct']), 10)
+        self.assertEqual(sum(c['capitalCentavos'] for c in plan['cuotas']), 500_000_000)
+        self.assertEqual(plan['totalBaseCentavos'], sum(c['montoCentavos'] for c in detalle['cuotas']))
+        self.assertEqual(
+            plan['interesTotalCentavos'], plan['totalBaseCentavos'] - plan['capitalCentavos'],
+        )
+        self.assertEqual(detalle['cuotas'][0]['vencimiento'], '2026-12-10')
+        self.assertEqual(detalle['cuotas'][-1]['vencimiento'], '2028-11-10')
+        self.assertEqual(len(plan['cuotas']), 24)
+        self.assertEqual(self.client.get(ruta, headers=self.julieta).status_code, 404)
+        self.assertEqual(runner.invoke(args=args).exit_code, 1)
+        self.assertEqual(self.cartera(self.admin)[:-1], antes)
+        viejo = self.client.get(f'/api/cobranzas/{antes[0]["id"]}', headers=self.admin).json
+        self.assertIsNone(viejo['planFinanciero'])
+        with self.app.app_context():
+            cuota = db.session.scalar(select(CuotaCobranza).filter_by(credito_id=nuevo['id'], ref='C-1'))
+            cuota.vencimiento = date.today().replace(day=10)
+            db.session.commit()
+        pagado = self.enviar(nuevo['id'], self.rodrigo, self.cobro(12345))
+        self.assertEqual(pagado.status_code, 201, pagado.json)
+        actualizado = self.app.test_client().get(ruta, headers=self.rodrigo).json
+        self.assertEqual(actualizado['planFinanciero'], plan)
+        self.assertEqual(actualizado['cuotas'][0]['pagadoCentavos'], 12345)
+
+    def test_comando_plan_rechaza_entradas_sin_crear_creditos(self):
+        antes = self.cartera(self.admin)
+        args = [
+            'crear-credito-prueba', '--referencia', 'invalido', '--familia', 'Prueba',
+            '--ejecutivo', 'rodri@techo.org', '--capital', '5000000',
+            '--tasa-anual', '10', '--plazo', '24', '--primer-vencimiento', '2026-12-10',
+        ]
+        for opcion, valor in (
+            ('--capital', '1.000.000'), ('--capital', '0'), ('--tasa-anual', '101'),
+            ('--primer-vencimiento', '2026-02-30'), ('--primer-vencimiento', '2026-12-15'),
+            ('--ejecutivo', 'admin@techo.org'), ('--familia', '   '),
+        ):
+            with self.subTest(opcion=opcion, valor=valor):
+                invalido = args.copy()
+                invalido[invalido.index(opcion) + 1] = valor
+                resultado = self.app.test_cli_runner().invoke(args=invalido)
+                self.assertNotEqual(resultado.exit_code, 0, resultado.output)
+                self.assertEqual(self.cartera(self.admin), antes)
+
+    def test_vista_previa_icc_usa_datos_guardados_sin_modificar_cuotas(self):
+        from datetime import datetime, timezone
+        from decimal import Decimal
+        from app.icc_store import IndiceGuardado, anios_programados
+
+        args = [
+            'crear-credito-prueba', '--referencia', 'preview', '--familia', 'Vista previa',
+            '--ejecutivo', 'rodri@techo.org', '--capital', '1000', '--tasa-anual', '0',
+            '--plazo', '3', '--primer-vencimiento', '2026-01-10',
+        ]
+        resultado = self.app.test_cli_runner().invoke(args=args)
+        self.assertEqual(resultado.exit_code, 0, resultado.output)
+        credito = max(self.cartera(self.admin), key=lambda c: c['id'])
+        ruta = f'/api/cobranzas/{credito["id"]}'
+        inicial = self.client.get(ruta, headers=self.rodrigo).json
+        self.assertEqual(inicial['vistaPreviaICC']['periodoFaltante'], '2025-12')
+        self.assertEqual(len(inicial['vistaPreviaICC']['cuotas']), 1)
+        with self.app.app_context():
+            self.assertIn(2025, anios_programados(date(2030, 1, 1)))
+            db.session.add(IndiceGuardado(
+                periodo='2025-12', variacion=Decimal('10'), provisorio=True,
+                actualizado_at=datetime.now(timezone.utc),
+            ))
+            db.session.commit()
+        despues = self.client.get(ruta, headers=self.rodrigo).json
+        self.assertEqual(despues['cuotas'], inicial['cuotas'])
+        self.assertEqual(despues['vistaPreviaICC']['cuotas'][1]['estimadoCentavos'], 36666)
+        self.assertEqual(despues['vistaPreviaICC']['periodoFaltante'], '2026-01')
+        self.assertEqual(self.client.get(ruta, headers=self.julieta).status_code, 404)
+        with self.app.app_context():
+            primero = db.session.get(IndiceGuardado, '2025-12')
+            primero.variacion = Decimal(0)
+            db.session.add(IndiceGuardado(
+                periodo='2026-01', variacion=Decimal(0), provisorio=True,
+                actualizado_at=datetime.now(timezone.utc),
+            ))
+            db.session.commit()
+        sin_variacion = self.client.get(ruta, headers=self.rodrigo).json['vistaPreviaICC']
+        self.assertIsNone(sin_variacion['periodoFaltante'])
+        self.assertEqual(
+            [c['estimadoCentavos'] for c in sin_variacion['cuotas']],
+            [c['montoCentavos'] for c in inicial['cuotas']],
+        )
+
+    def test_icc_fija_una_vez_y_fifo_no_imputa_cuotas_sin_importe(self):
+        from datetime import datetime, timezone
+        from decimal import Decimal
+        from app.icc_store import IndiceGuardado, fijar_cuotas_disponibles
+
+        args = [
+            'crear-credito-prueba', '--referencia', 'fijacion', '--familia', 'Fijacion',
+            '--ejecutivo', 'rodri@techo.org', '--capital', '900', '--tasa-anual', '0',
+            '--plazo', '3', '--primer-vencimiento', '2026-03-10',
+        ]
+        resultado = self.app.test_cli_runner().invoke(args=args)
+        self.assertEqual(resultado.exit_code, 0, resultado.output)
+        credito = max(self.cartera(self.admin), key=lambda c: c['id'])
+        ruta = f'/api/cobranzas/{credito["id"]}'
+        with self.app.app_context():
+            db.session.add(IndiceGuardado(
+                periodo='2026-02', variacion=Decimal('5'), provisorio=True,
+                actualizado_at=datetime.now(timezone.utc),
+            ))
+            db.session.flush()
+            self.assertEqual(fijar_cuotas_disponibles(), 1)
+            db.session.commit()
+        cuotas = self.client.get(ruta, headers=self.rodrigo).json['cuotas']
+        self.assertEqual([c['montoCentavos'] for c in cuotas], [30000, 31500, 30000])
+        self.assertEqual([c['importeFijado'] for c in cuotas], [True, True, False])
+        self.assertEqual(cuotas[1]['iccAplicado']['periodo'], '2026-02')
+        self.assertTrue(cuotas[1]['iccAplicado']['provisorio'])
+        with patch('app.routes.collections.fecha_operativa', return_value=date(2026, 5, 1)):
+            bloqueado = self.enviar(credito['id'], self.rodrigo, self.cobro(61501))
+            self.assertEqual(bloqueado.status_code, 409)
+            sin_cambios = self.client.get(ruta, headers=self.rodrigo).json['cuotas']
+            self.assertEqual([c['pagadoCentavos'] for c in sin_cambios], [0, 0, 0])
+            self.assertEqual([c['montoCentavos'] for c in sin_cambios], [30000, 31500, 30000])
+            cobrado = self.enviar(credito['id'], self.rodrigo, self.cobro(45500))
+            self.assertEqual(cobrado.status_code, 201, cobrado.json)
+        with self.app.app_context():
+            db.session.get(IndiceGuardado, '2026-02').variacion = Decimal('2')
+            db.session.add(IndiceGuardado(
+                periodo='2026-03', variacion=Decimal('3'), provisorio=False,
+                actualizado_at=datetime.now(timezone.utc),
+            ))
+            db.session.flush()
+            self.assertEqual(fijar_cuotas_disponibles(), 1)
+            db.session.commit()
+            self.assertEqual(fijar_cuotas_disponibles(), 0)
+            db.session.commit()
+        cuotas = self.client.get(ruta, headers=self.rodrigo).json['cuotas']
+        self.assertEqual([c['montoCentavos'] for c in cuotas], [30000, 31500, 32445])
+        self.assertEqual(cuotas[1]['pagadoCentavos'], 15500)
+        self.assertEqual(Decimal(cuotas[1]['iccAplicado']['variacionPct']), Decimal(5))
+        self.assertEqual(cuotas[2]['iccAplicado']['periodo'], '2026-03')
+
+    def test_credito_nuevo_fija_icc_ya_guardado(self):
+        from datetime import datetime, timezone
+        from decimal import Decimal
+        from app.icc_store import IndiceGuardado
+
+        with self.app.app_context():
+            db.session.add(IndiceGuardado(
+                periodo='2026-02', variacion=Decimal('5'), provisorio=True,
+                actualizado_at=datetime.now(timezone.utc),
+            ))
+            db.session.commit()
+        resultado = self.app.test_cli_runner().invoke(args=[
+            'crear-credito-prueba', '--referencia', 'indice-existente', '--familia', 'Existente',
+            '--ejecutivo', 'rodri@techo.org', '--capital', '600', '--tasa-anual', '0',
+            '--plazo', '2', '--primer-vencimiento', '2026-03-10',
+        ])
+        self.assertEqual(resultado.exit_code, 0, resultado.output)
+        credito = max(self.cartera(self.admin), key=lambda c: c['id'])
+        cuotas = self.client.get(f'/api/cobranzas/{credito["id"]}', headers=self.rodrigo).json['cuotas']
+        self.assertEqual(cuotas[1]['montoCentavos'], 31500)
+        self.assertTrue(cuotas[1]['importeFijado'])
+        self.assertEqual(cuotas[1]['iccAplicado']['periodo'], '2026-02')
+
     def test_bitacora_persiste_notas_y_promesas_sin_afectar_cobros(self):
         credito = self.primer_credito(self.rodrigo)
         detalle_url = f'/api/cobranzas/{credito["id"]}'
@@ -123,6 +451,180 @@ class CobranzasTest(unittest.TestCase):
                 self.assertEqual(self.client.post(ruta, headers=self.rodrigo, json=datos).status_code, 400)
         self.assertEqual(self.client.get(ruta, headers=self.admin).json, {'entradas': []})
 
+    def test_seguimiento_y_punitorios_por_cuota_sin_modificar_saldos(self):
+        credito = self.primer_credito(self.rodrigo)
+        ruta = f'/api/cobranzas/{credito["id"]}'
+        seguimiento = f'{ruta}/seguimiento-mora'
+        detalle_inicial = self.client.get(ruta, headers=self.rodrigo).json
+        ref = detalle_inicial['cuotas'][0]['ref']
+        punitorios = f'{ruta}/cuotas/{ref}/punitorios'
+        inicial = self.client.get(seguimiento, headers=self.rodrigo).json
+        self.assertEqual(inicial, {'estado': 'sin_seguimiento', 'historial': [], 'punitorios': {}, 'historialPunitorios': []})
+        datos = {'estado': 'negociacion', 'estadoAnterior': 'sin_seguimiento', 'detalle': 'Se acordó contacto'}
+        self.assertEqual(self.client.post(seguimiento, headers=self.julieta, json=datos).status_code, 404)
+        guardado = self.client.post(seguimiento, headers=self.rodrigo, json=datos)
+        self.assertEqual(guardado.status_code, 201, guardado.json)
+        self.assertEqual(guardado.json['seguimiento']['autor'], credito['ejecutivo'])
+        self.assertEqual(self.client.post(seguimiento, headers=self.admin, json=datos).status_code, 409)
+        decision = {'habilitado': True, 'estadoAnterior': False, 'detalle': 'Incumplió el acuerdo'}
+        self.assertEqual(self.client.post(punitorios, headers=self.julieta, json=decision).status_code, 404)
+        tasa = self.client.post('/api/icc/tasas-punitorio', headers=self.admin, json={
+            'tasaAnualPct': '0', 'vigenciaDesde': '2000-01-01',
+        })
+        self.assertEqual(tasa.status_code, 201)
+        with patch('app.routes.collections.fecha_operativa', return_value=date(2100, 1, 1)):
+            activado = self.client.post(punitorios, headers=self.rodrigo, json=decision)
+            self.assertEqual(activado.status_code, 201, activado.json)
+            tras_activar = self.client.get(seguimiento, headers=self.rodrigo).json
+            self.assertTrue(tras_activar['punitorios'][ref])
+            self.assertNotIn(detalle_inicial['cuotas'][1]['ref'], tras_activar['punitorios'])
+            self.assertEqual(self.client.post(punitorios, headers=self.admin, json=decision).status_code, 409)
+            desactivado = self.client.post(punitorios, headers=self.admin, json={
+                'habilitado': False, 'estadoAnterior': True, 'detalle': 'Nuevo acuerdo',
+            })
+            self.assertEqual(desactivado.status_code, 201, desactivado.json)
+        actual = self.client.get(seguimiento, headers=self.rodrigo).json
+        self.assertEqual(actual['estado'], 'negociacion')
+        self.assertEqual(actual['punitorios'][ref], False)
+        self.assertEqual([d['habilitado'] for d in actual['historialPunitorios']], [False, True])
+        self.assertEqual(actual['historialPunitorios'][1]['autor'], credito['ejecutivo'])
+        detalle_actual = self.client.get(ruta, headers=self.rodrigo).json
+        self.assertEqual(detalle_actual['credito']['saldoTotalCentavos'], detalle_inicial['credito']['saldoTotalCentavos'])
+        self.assertEqual(detalle_actual['cuotas'][0]['saldoCentavos'], detalle_inicial['cuotas'][0]['saldoCentavos'])
+        self.assertEqual(detalle_actual['cuotas'][0]['punitorios']['saldoCentavos'], 0)
+
+    def test_punitorios_pagos_parciales_desactivacion_y_reactivacion(self):
+        credito = self.primer_credito(self.rodrigo)
+        ruta = f'/api/cobranzas/{credito["id"]}'
+        with self.app.app_context():
+            cuota = db.session.scalar(select(CuotaCobranza).filter_by(credito_id=credito['id'], ref='C-1'))
+            cuota.vencimiento = date(2026, 1, 10)
+            cuota.monto_centavos = 100_000
+            segunda = db.session.scalar(select(CuotaCobranza).filter_by(credito_id=credito['id'], ref='C-2'))
+            segunda.vencimiento = date(2026, 1, 20)
+            db.session.commit()
+        for tasa, vigencia in [('33', '2026-01-01'), ('36', '2026-01-16')]:
+            respuesta = self.client.post('/api/icc/tasas-punitorio', headers=self.admin, json={
+                'tasaAnualPct': tasa, 'vigenciaDesde': vigencia,
+            })
+            self.assertEqual(respuesta.status_code, 201, respuesta.json)
+        decision = f'{ruta}/cuotas/C-1/punitorios'
+
+        with patch('app.routes.collections.fecha_operativa') as fecha, patch('app.routes.collections.datetime') as reloj:
+            def hoy(dia):
+                fecha.return_value = date(2026, 1, dia)
+                reloj.now.return_value = datetime(2026, 1, dia, 12, tzinfo=timezone.utc)
+
+            hoy(7)
+            activado = self.client.post(decision, headers=self.rodrigo, json={
+                'habilitado': True, 'estadoAnterior': False, 'detalle': 'Activado antes del vencimiento',
+            })
+            self.assertEqual(activado.status_code, 201, activado.json)
+            self.assertEqual(activado.json['decision']['tasaAnualPct'], '33.0000')
+            self.assertEqual(self.client.get(ruta, headers=self.rodrigo).json['cuotas'][0]['punitorios']['saldoCentavos'], 0)
+
+            hoy(13)
+            cuota = self.client.get(ruta, headers=self.rodrigo).json['cuotas'][0]
+            self.assertEqual(cuota['punitorios']['saldoCentavos'], 275)
+            pago = self.enviar(credito['id'], self.rodrigo, self.cobro(15_000))
+            self.assertEqual(pago.status_code, 201, pago.json)
+            self.assertEqual(pago.json['cobro']['imputacionesPunitorio'], [{'cuotaRef': 'C-1', 'montoCentavos': 275}])
+            self.assertEqual(pago.json['cobro']['imputaciones'], [{'cuotaRef': 'C-1', 'montoCentavos': 14_725}])
+
+            hoy(15)
+            cuota = self.client.get(ruta, headers=self.rodrigo).json['cuotas'][0]
+            self.assertEqual(cuota['punitorios']['saldoCentavos'], 156)
+            desactivado = self.client.post(decision, headers=self.rodrigo, json={
+                'habilitado': False, 'estadoAnterior': True, 'detalle': 'Acuerdo',
+            })
+            self.assertEqual(desactivado.status_code, 201, desactivado.json)
+            hoy(20)
+            cuota = self.client.get(ruta, headers=self.rodrigo).json['cuotas'][0]
+            self.assertEqual(cuota['punitorios']['saldoCentavos'], 156)
+            reactivado = self.client.post(decision, headers=self.rodrigo, json={
+                'habilitado': True, 'estadoAnterior': False, 'detalle': 'Incumplimiento',
+            })
+            self.assertEqual(reactivado.status_code, 201, reactivado.json)
+            self.assertEqual(reactivado.json['decision']['tasaAnualPct'], '36.0000')
+            cuota = self.client.get(ruta, headers=self.rodrigo).json['cuotas'][0]
+            self.assertEqual(cuota['saldoCentavos'], 85_275)
+            self.assertEqual(cuota['punitorios']['saldoCentavos'], 583)
+            self.assertEqual(cuota['saldoTotalCentavos'], 85_858)
+            datos_pago_final = self.cobro(85_908)
+            pago_final = self.enviar(credito['id'], self.rodrigo, datos_pago_final)
+            self.assertEqual(pago_final.status_code, 201, pago_final.json)
+            self.assertEqual(pago_final.json['cobro']['imputacionesPunitorio'][0]['montoCentavos'], 583)
+            self.assertEqual(pago_final.json['cobro']['imputaciones'], [
+                {'cuotaRef': 'C-1', 'montoCentavos': 85_275}, {'cuotaRef': 'C-2', 'montoCentavos': 50},
+            ])
+            repetido = self.enviar(credito['id'], self.rodrigo, datos_pago_final)
+            self.assertEqual(repetido.status_code, 200)
+            self.assertEqual(repetido.json['cobro'], pago_final.json['cobro'])
+            detalle = self.client.get(ruta, headers=self.rodrigo).json
+            self.assertEqual(detalle['cuotas'][0]['saldoTotalCentavos'], 0)
+            self.assertEqual(detalle['cuotas'][1]['pagadoCentavos'], 50)
+
+    def test_activacion_tardia_respeta_cobros_previos_y_decision_informativa(self):
+        from app.collections import DecisionPunitorio
+        credito = self.primer_credito(self.rodrigo)
+        ruta = f'/api/cobranzas/{credito["id"]}'
+        with self.app.app_context():
+            cuota = db.session.scalar(select(CuotaCobranza).filter_by(credito_id=credito['id'], ref='C-1'))
+            cuota.vencimiento = date(2026, 1, 10)
+            cuota.monto_centavos = 100_000
+            db.session.add(DecisionPunitorio(
+                cuota_id=cuota.id, habilitado=True, detalle='Solo informativo', autor_id=credito['ejecutivo']['id'],
+                autor_nombre=credito['ejecutivo']['nombre'], creado_at=datetime(2026, 1, 11, 12, tzinfo=timezone.utc),
+            ))
+            db.session.commit()
+        self.client.post('/api/icc/tasas-punitorio', headers=self.admin, json={
+            'tasaAnualPct': '33', 'vigenciaDesde': '2026-01-01',
+        })
+        with patch('app.routes.collections.fecha_operativa') as fecha, patch('app.routes.collections.datetime') as reloj:
+            fecha.return_value = date(2026, 1, 12)
+            reloj.now.return_value = datetime(2026, 1, 12, 12, tzinfo=timezone.utc)
+            previo = self.enviar(credito['id'], self.rodrigo, self.cobro(15_000))
+            self.assertEqual(previo.status_code, 201, previo.json)
+            self.assertEqual(previo.json['cobro']['imputacionesPunitorio'], [])
+            fecha.return_value = date(2026, 1, 13)
+            reloj.now.return_value = datetime(2026, 1, 13, 12, tzinfo=timezone.utc)
+            antes = self.client.get(ruta, headers=self.rodrigo).json['cuotas'][0]
+            self.assertTrue(antes['punitorios']['requiereConfirmacion'])
+            self.assertEqual(antes['punitorios']['saldoCentavos'], 0)
+            activado = self.client.post(f'{ruta}/cuotas/C-1/punitorios', headers=self.rodrigo, json={
+                'habilitado': True, 'estadoAnterior': True, 'detalle': 'Confirmación del cálculo',
+            })
+            self.assertEqual(activado.status_code, 201, activado.json)
+            cuota = self.client.get(ruta, headers=self.rodrigo).json['cuotas'][0]
+            self.assertEqual(cuota['pagadoCentavos'], 15_000)
+            self.assertEqual(cuota['punitorios']['saldoCentavos'], 261)
+
+    def test_seguimiento_rechaza_datos_invalidos_y_cuotas_no_vencidas_o_pagadas(self):
+        credito = self.primer_credito(self.rodrigo)
+        ruta = f'/api/cobranzas/{credito["id"]}'
+        detalle = self.client.get(ruta, headers=self.rodrigo).json
+        ref = detalle['cuotas'][0]['ref']
+        seguimiento = f'{ruta}/seguimiento-mora'
+        punitorios = f'{ruta}/cuotas/{ref}/punitorios'
+        self.assertEqual(self.client.get(seguimiento).status_code, 401)
+        self.assertEqual(self.client.post(seguimiento, headers=self.rodrigo, json={
+            'estado': 'negociacion', 'estadoAnterior': 'sin_seguimiento', 'detalle': ' ',
+        }).status_code, 400)
+        self.assertEqual(self.client.post(punitorios, headers=self.rodrigo, json={
+            'habilitado': 'true', 'estadoAnterior': False, 'detalle': 'Motivo',
+        }).status_code, 400)
+        datos = {'habilitado': True, 'estadoAnterior': False, 'detalle': 'Motivo'}
+        self.assertEqual(self.client.post(f'{ruta}/cuotas/no-existe/punitorios', headers=self.rodrigo, json=datos).status_code, 404)
+        with patch('app.routes.collections.fecha_operativa', return_value=date(2000, 1, 1)):
+            self.assertEqual(self.client.post(punitorios, headers=self.rodrigo, json=datos).status_code, 409)
+        with self.app.app_context():
+            cuota = db.session.scalar(select(CuotaCobranza).filter_by(credito_id=credito['id'], ref=ref))
+            cuota.pagado_centavos = cuota.monto_centavos
+            db.session.commit()
+        with patch('app.routes.collections.fecha_operativa', return_value=date(2100, 1, 1)):
+            self.assertEqual(self.client.post(punitorios, headers=self.rodrigo, json=datos).status_code, 409)
+        self.assertEqual(self.client.get(seguimiento, headers=self.rodrigo).json['historialPunitorios'], [])
+
     @unittest.skipUnless(POSTGRES, 'La migración de columnas requiere PostgreSQL')
     def test_arranque_actualiza_esquema_anterior_sin_perder_cobros(self):
         credito = self.primer_credito(self.rodrigo)
@@ -139,7 +641,7 @@ class CobranzasTest(unittest.TestCase):
         self.assertEqual(actualizado, {
             **credito, 'telefono': None, 'barrio': None,
             'saldoTotalCentavos': credito['saldoTotalCentavos'] - 1_000,
-            'pendiente': {**credito['pendiente'], 'pagadoCentavos': 1_000, 'saldoCentavos': 4_999_000},
+            'pendiente': {**credito['pendiente'], 'pagadoCentavos': 1_000, 'saldoCentavos': 4_999_000, 'saldoTotalCentavos': 4_999_000},
         })
         historial = self.client.get(f'/api/cobranzas/{credito["id"]}/cobros', headers=self.rodrigo)
         self.assertEqual(historial.json['cobros'], [res.json['cobro']])
