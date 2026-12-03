@@ -108,7 +108,7 @@ export function GestionCotizacionModal({ inicial, confirmacionHabilitada, onCerr
           <div><dt className="text-xs text-slate-500">Saldo</dt><dd>{c.datos.entrada.plazo} cuotas · TEA {c.datos.entrada.tasaAnualPct} %</dd></div>
           <div><dt className="text-xs text-slate-500">Primer anticipo</dt><dd>{fmtDate(c.datos.entrada.vencimientoAnticipo)}</dd></div>
           <div><dt className="text-xs text-slate-500">Primera cuota del saldo</dt><dd>{fmtDate(c.datos.entrada.vencimientoPrimeraCuota)}</dd></div>
-          <div><dt className="text-xs text-slate-500">Responsable de Microcreditos</dt><dd>{c.responsable.nombre}</dd></div>
+          <div><dt className="text-xs text-slate-500">Responsable al crear la cotización</dt><dd>{c.responsable.nombre}</dd></div>
           <div><dt className="text-xs text-slate-500">Almacén</dt><dd>{c.datos.entrada.ubicacion ?? 'Sin definir'}</dd></div>
           {c.confirmacion?.facturaId && <div><dt className="text-xs text-slate-500">Factura del anticipo</dt><dd>{c.confirmacion.facturaNumero === '/' ? 'Borrador' : c.confirmacion.facturaNumero ?? `#${c.confirmacion.facturaId}`}</dd></div>}
           {c.confirmacion?.creditoId && <div><dt className="text-xs text-slate-500">Crédito en cartera</dt><dd>#{c.confirmacion.creditoId}</dd></div>}

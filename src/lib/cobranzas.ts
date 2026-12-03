@@ -114,6 +114,13 @@ export interface NuevaPrecancelacion extends NuevoCobro {
 }
 
 export interface DetalleCreditoCobranza {
+  cambiosResponsable: {
+    id: number
+    anterior: { id: number; nombre: string }
+    nuevo: { id: number; nombre: string }
+    autor: { id: number; nombre: string }
+    fecha: string
+  }[]
   integracionOdoo: {
     habilitado: boolean
     facturaAnticipo: string | null
@@ -227,6 +234,10 @@ const solicitar = <T>(ruta: string, init?: RequestInit) => solicitarApi<T>(`/cob
 export const listarCartera = (signal?: AbortSignal) => solicitar<CarteraCobranza>('', { signal })
 export const obtenerDetalleCredito = (id: number, signal?: AbortSignal) =>
   solicitar<DetalleCreditoCobranza>(`/${id}`, { signal })
+export const reasignarResponsable = (id: number, responsableId: number, responsableAnteriorId: number) =>
+  solicitar<{ responsable: { id: number; nombre: string } }>(`/${id}/responsable`, {
+    method: 'PUT', body: JSON.stringify({ responsableId, responsableAnteriorId }),
+  })
 export const listarCobros = (id: number, signal?: AbortSignal) =>
   solicitar<{ cobros: CobroRegistrado[] }>(`/${id}/cobros`, { signal })
 export const descargarComprobante = (creditoId: number, cobro: CobroRegistrado) => {

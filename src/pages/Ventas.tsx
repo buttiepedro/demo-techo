@@ -264,7 +264,7 @@ export default function Ventas() {
               <Badge>{c.vencida ? 'Vencida' : c.confirmacion ? etapas[c.confirmacion.etapa] ?? 'Requiere revisión' : c.estado === 'cotizacion' ? 'Cotización creada' : c.estado === 'rechazada' ? 'Rechazada por Odoo' : 'Requiere verificación'}</Badge>
             </div>
             <div className="my-3 space-y-1 text-xs text-slate-600">
-              <p>Responsable: {c.responsable.nombre}</p>
+              <p>Responsable al crear la cotización: {c.responsable.nombre}</p>
               <p>Almacén: {c.datos.entrada.ubicacion ?? 'Sin definir'}</p>
               <p>Anticipo {c.confirmacion ? 'acordado' : 'propuesto'}: {fmtCentavos(c.confirmacion?.anticipoCentavos ?? c.datos.anticipoCentavos)} en {c.datos.entrada.anticipoCuotas} pagos.</p>
               <p>Saldo: {c.datos.entrada.plazo} cuotas · TEA {c.datos.entrada.tasaAnualPct} %.</p>
@@ -273,7 +273,7 @@ export default function Ventas() {
               {c.vencida && <p className="text-rose-700">Cotización vencida. Generá una nueva para confirmar.</p>}
               {c.totalCentavos !== null && <p className="font-semibold">Total cotizado por Odoo: {fmtCentavos(c.totalCentavos)}</p>}
               {c.confirmacion?.facturaId && <p>Factura: {c.confirmacion.facturaNumero === '/' ? 'Borrador' : c.confirmacion.facturaNumero ?? `#${c.confirmacion.facturaId}`}</p>}
-              {c.confirmacion?.creditoId && <p className="font-semibold text-emerald-700">Crédito #{c.confirmacion.creditoId} en cartera de {c.responsable.nombre}.</p>}
+              {c.confirmacion?.creditoId && <p className="font-semibold text-emerald-700">Crédito #{c.confirmacion.creditoId} incorporado a cartera.</p>}
               {c.confirmacion?.error && <Alert inline message={c.confirmacion.error} />}
               {!c.puedeGestionar && <p>Solo quien creó esta cotización o un administrador puede gestionarla.</p>}
             </div>

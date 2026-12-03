@@ -30,6 +30,21 @@ class CreditoCobranza(db.Model):
     cuotas = db.relationship('CuotaCobranza', order_by='(CuotaCobranza.vencimiento, CuotaCobranza.id)')
 
 
+class CambioResponsable(db.Model):
+    __tablename__ = 'cambios_responsable_cobranza'
+    __table_args__ = (db.Index('ix_cambios_responsable_credito_id_id', 'credito_id', 'id'),)
+
+    id = db.Column(db.Integer, primary_key=True)
+    credito_id = db.Column(db.ForeignKey('creditos_cobranza.id'), nullable=False)
+    anterior_id = db.Column(db.ForeignKey('users.id'), nullable=False)
+    anterior_nombre = db.Column(db.String(100), nullable=False)
+    nuevo_id = db.Column(db.ForeignKey('users.id'), nullable=False)
+    nuevo_nombre = db.Column(db.String(100), nullable=False)
+    autor_id = db.Column(db.ForeignKey('users.id'), nullable=False)
+    autor_nombre = db.Column(db.String(100), nullable=False)
+    creado_at = db.Column(db.DateTime(timezone=True), nullable=False)
+
+
 class EntradaBitacora(db.Model):
     __tablename__ = 'entradas_bitacora'
     __table_args__ = (

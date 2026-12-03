@@ -13,7 +13,7 @@ from sqlalchemy import create_engine, select, text
 from sqlalchemy.engine import make_url
 
 from app import create_app, init_db_with_retries
-from app.collections import Cobro, ComprobanteCobro, CreditoCobranza, CuotaCobranza
+from app.collections import CambioResponsable, Cobro, ComprobanteCobro, CreditoCobranza, CuotaCobranza
 from app.models import User, db
 
 
@@ -92,6 +92,94 @@ class CobranzasTest(unittest.TestCase):
             credito.cuotas[0].monto_centavos = 25_000_000
             db.session.commit()
             return credito.id
+
+    def test_reasignar_proyecto_cambia_cartera_y_conserva_historial(self):
+        credito = self.primer_credito(self.rodrigo)
+        ruta = f'/api/cobranzas/{credito["id"]}'
+        self.assertEqual(self.enviar(credito['id'], self.rodrigo, self.cobro(1_234)).status_code, 201)
+        nota = self.client.post(f'{ruta}/bitacora', headers=self.rodrigo, json={'tipo': 'nota', 'texto': 'Contacto anterior'})
+        self.assertEqual(nota.status_code, 201)
+        antes = self.client.get(ruta, headers=self.admin).json
+        anterior, nuevo = credito['ejecutivo'], self.primer_credito(self.julieta)['ejecutivo']
+        datos = {'responsableAnteriorId': anterior['id'], 'responsableId': nuevo['id']}
+        with patch('requests.sessions.Session.request', side_effect=AssertionError('No consultar Odoo')):
+            cambio = self.client.put(f'{ruta}/responsable', headers=self.admin, json=datos)
+        self.assertEqual(cambio.status_code, 200, cambio.json)
+        self.assertEqual(cambio.json['responsable'], nuevo)
+        self.assertNotIn(credito['id'], [c['id'] for c in self.cartera(self.rodrigo)])
+        self.assertIn(credito['id'], [c['id'] for c in self.cartera(self.julieta)])
+        self.assertEqual(self.client.get(ruta, headers=self.rodrigo).status_code, 404)
+        despues = self.client.get(ruta, headers=self.julieta).json
+        self.assertEqual(despues['credito']['ejecutivo'], nuevo)
+        self.assertEqual(despues['cuotas'], antes['cuotas'])
+        self.assertEqual(despues['cobros'], antes['cobros'])
+        self.assertEqual(self.client.get(f'{ruta}/bitacora', headers=self.julieta).json['entradas'], [nota.json['entrada']])
+        evento = despues['cambiosResponsable'][0]
+        self.assertEqual((evento['anterior'], evento['nuevo']), (anterior, nuevo))
+        self.assertEqual(evento['autor']['nombre'], 'Administrador TECHO')
+        self.assertTrue(evento['fecha'].endswith('+00:00'))
+        repetido = self.client.put(f'{ruta}/responsable', headers=self.admin, json=datos)
+        self.assertEqual(repetido.status_code, 200)
+        with self.app.app_context():
+            self.assertEqual(db.session.query(CambioResponsable).count(), 1)
+
+    def test_reasignar_exige_admin_y_responsable_activo_microcreditos(self):
+        credito = self.primer_credito(self.rodrigo)
+        ruta = f'/api/cobranzas/{credito["id"]}/responsable'
+        anterior = credito['ejecutivo']['id']
+        nuevo = self.primer_credito(self.julieta)['ejecutivo']['id']
+        with self.app.app_context():
+            vendedor = User(nombre='Ventas', email='ventas@ejemplo.test', rol='ventas', activo=True, password_hash='')
+            inactivo = User(nombre='Inactivo', email='inactivo@ejemplo.test', rol='microcreditos', activo=False, password_hash='')
+            db.session.add_all([vendedor, inactivo])
+            db.session.flush()
+            vendedor_id, inactivo_id = vendedor.id, inactivo.id
+            ventas = {'Authorization': f'Bearer {create_access_token(identity=str(vendedor.id))}'}
+            admin_id = db.session.scalar(select(User.id).where(User.rol == 'admin'))
+            db.session.commit()
+        datos = {'responsableAnteriorId': anterior, 'responsableId': nuevo}
+        self.assertEqual(self.client.put(ruta, json=datos).status_code, 401)
+        for headers in (self.rodrigo, self.julieta, ventas):
+            self.assertEqual(self.client.put(ruta, headers=headers, json=datos).status_code, 403)
+        for invalido in (vendedor_id, inactivo_id, admin_id, 999999, True, 0, '1'):
+            self.assertEqual(self.client.put(ruta, headers=self.admin, json={**datos, 'responsableId': invalido}).status_code, 400)
+        self.assertEqual(self.client.put(ruta, headers=self.admin, json={**datos, 'autor': 'otro'}).status_code, 400)
+        self.assertEqual(self.client.put(ruta, headers=self.admin, json={**datos, 'responsableAnteriorId': nuevo}).status_code, 409)
+        self.assertEqual(self.client.put('/api/cobranzas/999999/responsable', headers=self.admin, json=datos).status_code, 404)
+        with self.app.app_context():
+            self.assertEqual(db.session.get(CreditoCobranza, credito['id']).ejecutivo_id, anterior)
+            self.assertEqual(db.session.query(CambioResponsable).count(), 0)
+            db.session.get(User, anterior).activo = False
+            db.session.commit()
+        self.assertEqual(self.client.put(ruta, headers=self.admin, json={
+            'responsableAnteriorId': anterior, 'responsableId': anterior,
+        }).status_code, 400)
+
+    @unittest.skipUnless(POSTGRES, 'El bloqueo concurrente requiere PostgreSQL')
+    def test_reasignaciones_concurrentes_no_sobrescriben_otro_cambio(self):
+        credito = self.primer_credito(self.rodrigo)
+        anterior = credito['ejecutivo']['id']
+        primer_destino = self.primer_credito(self.julieta)['ejecutivo']['id']
+        with self.app.app_context():
+            tercero = User(nombre='Otro responsable', email='otro@ejemplo.test', rol='microcreditos', activo=True, password_hash='')
+            db.session.add(tercero)
+            db.session.commit()
+            segundo_destino = tercero.id
+        inicio = Barrier(2)
+
+        def cambiar(destino):
+            inicio.wait()
+            with self.app.test_client() as client:
+                return client.put(f'/api/cobranzas/{credito["id"]}/responsable', headers=self.admin, json={
+                    'responsableAnteriorId': anterior, 'responsableId': destino,
+                }).status_code
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            resultados = list(pool.map(cambiar, (primer_destino, segundo_destino)))
+        self.assertCountEqual(resultados, [200, 409])
+        with self.app.app_context():
+            self.assertIn(db.session.get(CreditoCobranza, credito['id']).ejecutivo_id, (primer_destino, segundo_destino))
+            self.assertEqual(db.session.query(CambioResponsable).count(), 1)
 
     def datos_comprobante(self, cobro):
         with self.app.app_context():

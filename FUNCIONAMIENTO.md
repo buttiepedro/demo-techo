@@ -25,6 +25,12 @@ bloqueos operativos y confirmaciones de efectos reales siguen visibles.
 
 ## Ventas y roles
 
+En la ficha de cada proyecto, Admin puede cambiar el responsable por otro
+usuario activo de Microcréditos. La cartera y sus permisos pasan al nuevo
+responsable; cuotas, pagos y notas se conservan. La ficha registra quién hizo
+el cambio, cuándo y los responsables anterior y nuevo. La cotización conserva
+como referencia al responsable elegido al crearla; no se modifica Odoo.
+
 Los roles son **Ventas**, **Microcreditos** y **Admin**. Ventas accede a
 cotizaciones y al simulador; Microcreditos conserva proyectos, cobranzas e ICC,
 sin acceso al simulador. Admin accede a ventas, cartera y gestión de usuarios;

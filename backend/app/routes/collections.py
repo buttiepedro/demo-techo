@@ -9,7 +9,7 @@ from sqlalchemy.orm import joinedload, selectinload
 from werkzeug.exceptions import HTTPException
 
 from app.collections import (
-    ActivacionPunitorio, Cobro, ComponenteCuota, CreditoCobranza, CuotaCobranza, DecisionPunitorio, EntradaBitacora,
+    ActivacionPunitorio, CambioResponsable, Cobro, ComponenteCuota, CreditoCobranza, CuotaCobranza, DecisionPunitorio, EntradaBitacora,
     ComprobanteCobro, ImputacionCobro, ImputacionPunitorio, MedioCobro, PlanFinanciero, Precancelacion, SeguimientoMora,
     fecha_operativa, fin_de_mes,
 )
@@ -204,6 +204,18 @@ def detalle_credito(credito_id):
     punitorios = calcular_punitorios(credito, hoy)
     return {
         'credito': credito_dict(credito, hoy, punitorios),
+        'cambiosResponsable': [
+            {
+                'id': cambio.id,
+                'anterior': {'id': cambio.anterior_id, 'nombre': cambio.anterior_nombre},
+                'nuevo': {'id': cambio.nuevo_id, 'nombre': cambio.nuevo_nombre},
+                'autor': {'id': cambio.autor_id, 'nombre': cambio.autor_nombre},
+                'fecha': fecha_auditoria(cambio.creado_at),
+            }
+            for cambio in db.session.scalars(
+                select(CambioResponsable).filter_by(credito_id=credito.id).order_by(CambioResponsable.id.desc())
+            )
+        ],
         'cuotas': [cuota_dict(cuota, hoy, punitorios) for cuota in credito.cuotas],
         'cobros': cobros_del_credito(credito.id),
         'vistaPreviaICC': vista_previa(credito, plan) if plan is not None else None,
@@ -221,6 +233,35 @@ def detalle_credito(credito_id):
             ],
         } if plan is not None else None,
     }
+
+
+@cobranzas_bp.put('/<int:credito_id>/responsable')
+@jwt_required()
+def reasignar_responsable(credito_id):
+    usuario = usuario_activo()
+    if usuario.rol != 'admin':
+        abort(403, 'Solo un administrador puede cambiar el responsable.')
+    datos = request.get_json(silent=True)
+    if (not isinstance(datos, dict) or set(datos) != {'responsableId', 'responsableAnteriorId'}
+            or type(datos['responsableId']) is not int or datos['responsableId'] < 1
+            or type(datos['responsableAnteriorId']) is not int or datos['responsableAnteriorId'] < 1):
+        abort(400, 'Seleccioná un responsable válido de Microcreditos.')
+    credito = credito_visible(usuario, credito_id, bloquear=True)
+    responsable = db.session.scalar(select(User).where(User.id == datos['responsableId']).with_for_update())
+    if responsable is None or not responsable.activo or responsable.rol != 'microcreditos':
+        abort(400, 'Seleccioná un responsable activo de Microcreditos.')
+    if credito.ejecutivo_id == datos['responsableId']:
+        return {'responsable': {'id': credito.ejecutivo_id, 'nombre': credito.ejecutivo.nombre}}
+    if credito.ejecutivo_id != datos['responsableAnteriorId']:
+        abort(409, 'El responsable cambió. Actualizá el proyecto antes de volver a asignarlo.')
+    db.session.add(CambioResponsable(
+        credito_id=credito.id, anterior_id=credito.ejecutivo_id, anterior_nombre=credito.ejecutivo.nombre,
+        nuevo_id=responsable.id, nuevo_nombre=responsable.nombre,
+        autor_id=usuario.id, autor_nombre=usuario.nombre, creado_at=datetime.now(timezone.utc),
+    ))
+    credito.ejecutivo = responsable
+    db.session.commit()
+    return {'responsable': {'id': responsable.id, 'nombre': responsable.nombre}}
 
 
 @cobranzas_bp.get('/<int:credito_id>/odoo/diarios')

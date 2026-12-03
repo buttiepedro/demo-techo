@@ -13,6 +13,73 @@ import {
 import { fmtDate } from '../lib/format'
 import { Alert, LoadingState } from '../components/Feedback'
 import { InfoHelp } from '../components/InfoHelp'
+import { Select } from '../components/Select'
+import { ErrorApi } from '../lib/api'
+import { reasignarResponsable } from '../lib/cobranzas'
+import { listarResponsables } from '../lib/ventas'
+import { useAuthStore } from '../store/useAuthStore'
+import { useUIStore } from '../store/useUIStore'
+
+function CambiarResponsable({ creditoId, actual, onActualizado, onCerrar }: {
+  creditoId: number
+  actual: { id: number; nombre: string }
+  onActualizado: () => void
+  onCerrar: () => void
+}) {
+  const [responsables, setResponsables] = useState<{ id: number; nombre: string }[] | null>(null)
+  const [seleccionado, setSeleccionado] = useState('')
+  const [cargando, setCargando] = useState(true)
+  const [guardando, setGuardando] = useState(false)
+  const [revision, setRevision] = useState(0)
+
+  useEffect(() => {
+    const controller = new AbortController()
+    setCargando(true)
+    listarResponsables(controller.signal).then(({ ejecutivos }) => {
+      if (!controller.signal.aborted) setResponsables(ejecutivos.filter((u) => u.id !== actual.id))
+    }).catch(() => {
+      if (!controller.signal.aborted) setResponsables(null)
+    }).finally(() => {
+      if (!controller.signal.aborted) setCargando(false)
+    })
+    return () => controller.abort()
+  }, [actual.id, revision])
+
+  async function guardar(evento: React.FormEvent) {
+    evento.preventDefault()
+    if (!seleccionado || guardando) return
+    setGuardando(true)
+    try {
+      const { responsable } = await reasignarResponsable(creditoId, Number(seleccionado), actual.id)
+      useUIStore.getState().notify(`Proyecto asignado a ${responsable.nombre}.`, 'success')
+      onActualizado()
+    } catch (causa: unknown) {
+      if (causa instanceof ErrorApi && causa.status === 409) onActualizado()
+    } finally {
+      setGuardando(false)
+    }
+  }
+
+  return <form onSubmit={(evento) => void guardar(evento)} className="mt-4 w-full rounded-xl border border-slate-200 bg-slate-50 p-4">
+    <p className="mb-3 text-sm text-slate-600">El proyecto pasará a la cartera del nuevo responsable. Se conservan las cuotas, pagos y notas.</p>
+    {cargando ? <LoadingState compact text="Cargando responsables…" /> : responsables === null
+      ? <Button size="sm" variant="outline" onClick={() => setRevision((n) => n + 1)}>Reintentar carga</Button>
+      : responsables.length === 0
+        ? <p className="text-sm text-slate-600">No hay otros usuarios activos de Microcréditos.</p>
+        : <label className="block max-w-sm text-sm font-medium text-slate-700">
+          Nuevo responsable de Microcréditos
+          <Select aria-label="Nuevo responsable de Microcréditos" required value={seleccionado}
+            onChange={(evento) => setSeleccionado(evento.target.value)} disabled={guardando}>
+            <option value="">Seleccionar responsable</option>
+            {responsables.map((u) => <option key={u.id} value={u.id}>{u.nombre}</option>)}
+          </Select>
+        </label>}
+    <div className="mt-3 flex gap-2">
+      <Button type="submit" size="sm" loading={guardando} disabled={!seleccionado}>Confirmar cambio</Button>
+      <Button size="sm" variant="outline" disabled={guardando} onClick={onCerrar}>Cancelar</Button>
+    </div>
+  </form>
+}
 
 function EstadoCuota({ cuota }: { cuota: CuotaCobranza }) {
   if (cuota.precancelada) return <Badge tone="bg-emerald-50 text-emerald-700 ring-emerald-200">Precancelada</Badge>
@@ -29,6 +96,7 @@ function EstadoCuota({ cuota }: { cuota: CuotaCobranza }) {
 }
 
 function Detalle({ id }: { id: number }) {
+  const esAdmin = useAuthStore((state) => state.user?.rol === 'admin')
   const [detalle, setDetalle] = useState<DetalleCreditoCobranza | null>(null)
   const [revision, setRevision] = useState(0)
   const [error, setError] = useState('')
@@ -40,6 +108,7 @@ function Detalle({ id }: { id: number }) {
   const [sincronizando, setSincronizando] = useState(false)
   const [errorOdoo, setErrorOdoo] = useState('')
   const [advertenciaCobro, setAdvertenciaCobro] = useState(false)
+  const [cambiarResponsable, setCambiarResponsable] = useState(false)
 
   const recargar = () => {
     setDetalle(null)
@@ -73,6 +142,8 @@ function Detalle({ id }: { id: number }) {
           <Card className="mb-5 flex flex-wrap items-center justify-between gap-4 p-5">
             <div className="text-sm text-slate-700">
               <p>Ejecutivo asignado: <strong>{detalle.credito.ejecutivo.nombre}</strong></p>
+              {esAdmin && !cambiarResponsable && <Button size="sm" variant="outline" className="mt-2"
+                onClick={() => setCambiarResponsable(true)}>Cambiar responsable</Button>}
               <p>Cuotas financiadas: día {detalle.credito.diaVencimiento} (en meses cortos, último día)</p>
               {detalle.credito.telefono && <p>Teléfono: {detalle.credito.telefono}</p>}
               {detalle.credito.barrio && <p>Barrio: {detalle.credito.barrio}</p>}
@@ -87,6 +158,17 @@ function Detalle({ id }: { id: number }) {
                 </Button>
               </div>
             )}
+            {esAdmin && cambiarResponsable && <CambiarResponsable creditoId={id} actual={detalle.credito.ejecutivo}
+              onCerrar={() => setCambiarResponsable(false)} onActualizado={() => { setCambiarResponsable(false); recargar() }} />}
+            {detalle.cambiosResponsable.length > 0 && <details className="w-full text-xs text-slate-600">
+              <summary className="cursor-pointer font-medium">Historial de responsables</summary>
+              <ul className="mt-2 space-y-1">
+                {detalle.cambiosResponsable.map((cambio) => <li key={cambio.id}>
+                  {new Date(cambio.fecha).toLocaleString('es-AR', { timeZone: 'America/Argentina/Buenos_Aires' })}
+                  {' · '}{cambio.anterior.nombre} → {cambio.nuevo.nombre} · por {cambio.autor.nombre}
+                </li>)}
+              </ul>
+            </details>}
           </Card>
 
           {detalle.integracionOdoo && <Card className="mb-5 space-y-2 p-5 text-sm">
