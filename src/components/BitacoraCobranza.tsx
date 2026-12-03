@@ -1,4 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react'
+import { Alert, LoadingState } from './Feedback'
+import { Select } from './Select'
 import { Badge, Button, Card, CardHeader, inputClass } from './ui'
 import { listarBitacora, mensajeError, registrarEntradaBitacora, type EntradaBitacora } from '../lib/cobranzas'
 import { fmtDate } from '../lib/format'
@@ -56,11 +58,11 @@ export function BitacoraCobranza({ creditoId }: { creditoId: number }) {
       <div className="space-y-4 px-5 pb-5">
         {errorLista ? (
           <div className="space-y-2">
-            <p role="alert" className="text-sm text-rose-700">{errorLista}</p>
+            <Alert message={errorLista} />
             <Button size="sm" onClick={() => { setErrorLista(''); setRevision((n) => n + 1) }}>Volver a cargar</Button>
           </div>
         ) : entradas === null ? (
-          <p role="status" className="text-sm text-slate-600">Cargando bitácora…</p>
+          <LoadingState text="Cargando bitácora…" />
         ) : (
           <>
             <form className="space-y-3" onSubmit={(evento) => { void guardar(evento) }}>
@@ -68,11 +70,11 @@ export function BitacoraCobranza({ creditoId }: { creditoId: number }) {
                 <div className="flex flex-wrap gap-3">
                   <label className="text-sm font-medium text-slate-700">
                     Tipo de entrada
-                    <select className={`${inputClass} mt-1 block`} value={tipo}
+                    <Select aria-label="Tipo de entrada" className={`${inputClass} mt-1`} value={tipo}
                       onChange={(e) => setTipo(e.target.value === 'promesa' ? 'promesa' : 'nota')}>
                       <option value="nota">Nota</option>
                       <option value="promesa">Promesa de pago</option>
-                    </select>
+                    </Select>
                   </label>
                   {tipo === 'promesa' && (
                     <label className="text-sm font-medium text-slate-700">
@@ -87,12 +89,12 @@ export function BitacoraCobranza({ creditoId }: { creditoId: number }) {
                   <textarea className={`${inputClass} mt-1 block w-full`} required rows={3} maxLength={1000}
                     value={texto} onChange={(e) => setTexto(e.target.value)} />
                 </label>
-                <Button type="submit" disabled={guardando || !texto.trim()}>
+                <Button type="submit" loading={guardando} disabled={!texto.trim()}>
                   {guardando ? 'Guardando…' : 'Guardar entrada'}
                 </Button>
               </fieldset>
-              {errorGuardar && <p role="alert" className="text-sm text-rose-700">{errorGuardar}</p>}
-              {confirmacion && <p role="status" className="text-sm text-emerald-700">{confirmacion}</p>}
+              <Alert message={errorGuardar} />
+              <Alert message={confirmacion} tone="success" />
             </form>
 
             <div className="space-y-3 border-t border-slate-100 pt-4">

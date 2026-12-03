@@ -1,34 +1,60 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { NavLink, useLocation } from 'react-router-dom'
 import type { ReactNode } from 'react'
 import {
   LayoutDashboard,
   TrendingUp,
   Calculator,
-  Users,
   Building2,
-  Plug,
   LogOut,
   UserCog,
   ShieldCheck,
+  FileText,
+  ListFilter,
+  Menu,
+  X,
 } from 'lucide-react'
 import { cn } from '../lib/cn'
-import { useAuthStore } from '../store/useAuthStore'
+import { useAuthStore, ROL_LABEL } from '../store/useAuthStore'
 import { PerfilModal } from './PerfilModal'
 
 export function Layout({ children }: { children: ReactNode }) {
   const location = useLocation()
   const { user, logout } = useAuthStore()
   const [perfilAbierto, setPerfilAbierto] = useState(false)
+  const [menuAbierto, setMenuAbierto] = useState(false)
+  const [desktop, setDesktop] = useState(() => window.matchMedia('(min-width: 768px)').matches)
+  useEffect(() => {
+    const media = window.matchMedia('(min-width: 768px)')
+    const update = () => setDesktop(media.matches)
+    media.addEventListener('change', update)
+    return () => media.removeEventListener('change', update)
+  }, [])
+  useEffect(() => { setMenuAbierto(false) }, [location.pathname])
+  useEffect(() => {
+    if (!menuAbierto) return
+    const close = (event: KeyboardEvent) => { if (event.key === 'Escape') setMenuAbierto(false) }
+    document.addEventListener('keydown', close)
+    return () => document.removeEventListener('keydown', close)
+  }, [menuAbierto])
 
   const esAdmin = user?.rol === 'admin'
 
   const NAV = [
+    ...(esAdmin || user?.rol === 'ventas'
+      ? [
+          { to: '/ventas', label: 'Nueva cotización', icon: FileText, end: false },
+          { to: '/cotizaciones', label: 'Cotizaciones', icon: ListFilter, end: false },
+        ]
+      : []),
+    ...(user?.rol === 'ventas'
+      ? [{ to: '/simulador', label: 'Simulador', icon: Calculator, end: false }]
+      : []),
+    ...(esAdmin || user?.rol === 'microcreditos' ? [
     { to: '/', label: 'Dashboard', icon: LayoutDashboard, end: true },
     { to: '/indices', label: 'Índices ICC', icon: TrendingUp, end: false },
-    { to: '/simulador', label: 'Simulador', icon: Calculator, end: false },
-    { to: '/familias', label: 'Familias', icon: Users, end: false },
-    { to: '/odoo', label: 'Integración Odoo', icon: Plug, end: false },
+    { to: '/proyectos', label: 'Proyectos', icon: Building2, end: false },
+    ] : []),
     ...(esAdmin
       ? [{ to: '/usuarios', label: 'Gestión Usuarios', icon: ShieldCheck, end: false }]
       : []),
@@ -36,8 +62,17 @@ export function Layout({ children }: { children: ReactNode }) {
 
   return (
     <div className="flex min-h-screen">
+      <a href="#contenido-principal" className="sr-only fixed left-4 top-4 z-[90] rounded-xl bg-white p-3 text-brand-700 shadow-xl focus:not-sr-only">Saltar al contenido</a>
+      <header className="fixed inset-x-0 top-0 z-30 flex h-16 items-center justify-between border-b border-slate-200 bg-white/95 px-4 backdrop-blur md:hidden">
+        <div><p className="text-sm font-bold text-brand-900">TECHO</p><p className="text-xs text-slate-500">Central de Deudores</p></div>
+        <button type="button" onClick={() => setMenuAbierto((open) => !open)} aria-label={menuAbierto ? 'Cerrar navegación' : 'Abrir navegación'}
+          aria-expanded={menuAbierto} aria-controls="navegacion-principal" className="rounded-xl p-2 text-brand-900">
+          {menuAbierto ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
+        </button>
+      </header>
+      {menuAbierto && <button type="button" aria-label="Cerrar navegación" onClick={() => setMenuAbierto(false)} className="fixed inset-0 z-30 bg-slate-950/40 md:hidden" />}
       {/* Sidebar */}
-      <aside className="fixed inset-y-0 left-0 z-20 flex w-64 flex-col bg-brand-900 text-brand-100">
+      <aside id="navegacion-principal" ref={(node) => { if (node) node.inert = !desktop && !menuAbierto }} className={cn('fixed inset-y-0 left-0 z-40 flex w-64 flex-col bg-brand-900 text-brand-100 shadow-xl transition-transform md:translate-x-0', menuAbierto ? 'translate-x-0' : '-translate-x-full')}>
         <div className="flex items-center gap-3 px-5 py-5">
           <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-white/10">
             <Building2 className="h-5 w-5 text-white" />
@@ -48,7 +83,7 @@ export function Layout({ children }: { children: ReactNode }) {
           </div>
         </div>
 
-        <nav className="mt-2 flex-1 space-y-1 px-3">
+        <nav aria-label="Navegación principal" className="mt-2 flex-1 space-y-1 overflow-y-auto px-3">
           {NAV.map((item) => {
             const Icon = item.icon
             return (
@@ -94,9 +129,9 @@ export function Layout({ children }: { children: ReactNode }) {
                   </button>
                 </div>
               </div>
-              <div
+              <button type="button"
                 onClick={() => setPerfilAbierto(true)}
-                className="mt-2 flex cursor-pointer items-center gap-2.5 rounded-lg transition hover:opacity-90"
+                className="mt-2 flex w-full items-center gap-2.5 rounded-lg text-left transition hover:opacity-90"
               >
                 <span
                   className={cn(
@@ -111,17 +146,17 @@ export function Layout({ children }: { children: ReactNode }) {
                 <div className="min-w-0 flex-1">
                   <div className="truncate font-semibold text-white">{user.nombre}</div>
                   <div className="truncate text-[11px] text-brand-300">
-                    {user.rol === 'admin' ? 'Administrador' : 'Ejecutivo/a'}
+                    {ROL_LABEL[user.rol]}
                   </div>
                 </div>
-              </div>
+              </button>
             </div>
           )}
         </div>
       </aside>
 
       {/* Main */}
-      <main key={location.pathname} className="ml-64 flex-1 px-8 py-7">
+      <main id="contenido-principal" tabIndex={-1} key={location.pathname} className="min-w-0 flex-1 px-4 pb-8 pt-22 sm:px-6 md:ml-64 md:px-8 md:pt-8 lg:px-10">
         <div className="mx-auto max-w-7xl">{children}</div>
       </main>
 
@@ -141,10 +176,10 @@ export function PageHeader({
   actions?: ReactNode
 }) {
   return (
-    <header className="mb-6 flex flex-wrap items-end justify-between gap-4">
+    <header className="mb-7 flex flex-wrap items-center justify-between gap-4 border-b border-slate-200/80 pb-6">
       <div>
-        <h1 className="text-2xl font-bold tracking-tight text-slate-900">{title}</h1>
-        {subtitle && <p className="mt-1 text-sm text-slate-500">{subtitle}</p>}
+        <h1 className="text-2xl font-bold tracking-tight text-slate-900 sm:text-3xl">{title}</h1>
+        {subtitle && <p className="mt-2 max-w-2xl text-sm leading-relaxed text-slate-500">{subtitle}</p>}
       </div>
       {actions}
     </header>

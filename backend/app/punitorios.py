@@ -32,6 +32,8 @@ def calcular_punitorios(credito, hoy):
     ).all()
     por_cuota = defaultdict(list)
     for decision, activacion in decisiones:
+        if cuotas[decision.cuota_id].ref.startswith('A-'):
+            continue
         por_cuota[decision.cuota_id].append((decision, activacion))
     if not por_cuota:
         return {}

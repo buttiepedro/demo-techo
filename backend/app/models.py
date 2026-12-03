@@ -3,6 +3,7 @@ from flask_sqlalchemy import SQLAlchemy
 import bcrypt
 
 db = SQLAlchemy()
+ROLES = ('admin', 'ventas', 'microcreditos')
 
 class User(db.Model):
     __tablename__ = 'users'
@@ -11,7 +12,7 @@ class User(db.Model):
     nombre = db.Column(db.String(100), nullable=False)
     email = db.Column(db.String(120), unique=True, nullable=False, index=True)
     password_hash = db.Column(db.String(255), nullable=False)
-    rol = db.Column(db.String(50), default='ejecutivo', nullable=False) # 'admin' | 'ejecutivo'
+    rol = db.Column(db.String(50), default='microcreditos', nullable=False)
     activo = db.Column(db.Boolean, default=True, nullable=False)
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
 

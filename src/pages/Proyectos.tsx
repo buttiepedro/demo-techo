@@ -5,8 +5,9 @@ import { PageHeader } from '../components/Layout'
 import { Badge, Button, Card, ProgressBar, creditoTone } from '../components/ui'
 import { ESTADO_CARTERA_LABEL, fmtCentavos, listarCartera, mensajeError, type CarteraCobranza } from '../lib/cobranzas'
 import { fmtDate } from '../lib/format'
+import { Alert, EmptyState, LoadingState } from '../components/Feedback'
 
-export default function Familias() {
+export default function Proyectos() {
   const [cartera, setCartera] = useState<CarteraCobranza | null>(null)
   const [error, setError] = useState('')
   const [revision, setRevision] = useState(0)
@@ -30,7 +31,7 @@ export default function Familias() {
   return (
     <div>
       <PageHeader
-        title="Familias"
+        title="Proyectos"
         subtitle="Seguimiento individual de cada crédito: estado, próximas cuotas e historial."
       />
 
@@ -48,13 +49,13 @@ export default function Familias() {
 
       {error ? (
         <Card className="p-5">
-          <p role="alert" className="mb-3 text-sm text-rose-700">{error}</p>
+          <Alert message={error} />
           <Button size="sm" onClick={() => { setError(''); setRevision((n) => n + 1) }}>Volver a cargar</Button>
         </Card>
       ) : !cartera ? (
-        <p role="status" className="text-sm text-slate-600">Cargando familias…</p>
+        <LoadingState text="Cargando proyectos…" />
       ) : !filtrados.length ? (
-        <p className="text-sm text-slate-600">{term ? 'No hay familias para esta búsqueda.' : 'No hay créditos en tu cartera.'}</p>
+        <EmptyState title={term ? 'No hay proyectos para esta búsqueda' : 'No hay proyectos en tu cartera'} />
       ) : (
       <div className="grid gap-3 md:grid-cols-2">
         {filtrados.map((c) => {

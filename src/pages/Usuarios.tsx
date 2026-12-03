@@ -1,11 +1,11 @@
 import { useState, useEffect } from 'react'
+import { Select } from '../components/Select'
 import {
   Users,
   UserPlus,
   Edit2,
   CheckCircle2,
   XCircle,
-  AlertCircle,
   Shield,
   Search,
   Lock,
@@ -14,7 +14,8 @@ import {
 } from 'lucide-react'
 import { PageHeader } from '../components/Layout'
 import { Badge, Button, Card, CardHeader } from '../components/ui'
-import { useAuthStore, type User } from '../store/useAuthStore'
+import { useAuthStore, ROL_LABEL, type Rol, type User } from '../store/useAuthStore'
+import { Alert, LoadingState } from '../components/Feedback'
 
 export default function Usuarios() {
   const { user: currentUser, token } = useAuthStore()
@@ -31,8 +32,9 @@ export default function Usuarios() {
   const [formNombre, setFormNombre] = useState('')
   const [formEmail, setFormEmail] = useState('')
   const [formPassword, setFormPassword] = useState('')
-  const [formRol, setFormRol] = useState<'ejecutivo' | 'admin'>('ejecutivo')
+  const [formRol, setFormRol] = useState<Rol>('microcreditos')
   const [guardando, setGuardando] = useState(false)
+  const [cambiandoEstado, setCambiandoEstado] = useState<number | null>(null)
 
   const cargarUsuarios = async () => {
     setLoading(true)
@@ -62,7 +64,7 @@ export default function Usuarios() {
     setFormNombre('')
     setFormEmail('')
     setFormPassword('')
-    setFormRol('ejecutivo')
+    setFormRol('microcreditos')
     setModalAbierto(true)
   }
 
@@ -71,7 +73,7 @@ export default function Usuarios() {
     setFormNombre(u.nombre)
     setFormEmail(u.email)
     setFormPassword('')
-    setFormRol(u.rol as 'ejecutivo' | 'admin')
+    setFormRol(u.rol)
     setModalAbierto(true)
   }
 
@@ -140,10 +142,11 @@ export default function Usuarios() {
 
   const toggleEstado = async (u: User) => {
     if (u.id === currentUser?.id) {
-      alert('No podés desactivar tu propio usuario en sesión')
+      setError('No podés desactivar tu propio usuario en sesión')
       return
     }
 
+    setCambiandoEstado(u.id)
     try {
       const res = await fetch(`/api/users/${u.id}/toggle-status`, {
         method: 'PATCH',
@@ -158,6 +161,8 @@ export default function Usuarios() {
       }
     } catch {
       setError('Error al cambiar el estado del usuario')
+    } finally {
+      setCambiandoEstado(null)
     }
   }
 
@@ -180,24 +185,8 @@ export default function Usuarios() {
         }
       />
 
-      {error && (
-        <div className="mb-4 flex items-center justify-between rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700">
-          <div className="flex items-center gap-2">
-            <AlertCircle className="h-4 w-4 shrink-0" />
-            <span>{error}</span>
-          </div>
-          <button onClick={() => setError(null)} className="text-xs font-semibold text-rose-800">
-            Cerrar
-          </button>
-        </div>
-      )}
-
-      {okMsg && (
-        <div className="mb-4 flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800">
-          <CheckCircle2 className="h-4 w-4 shrink-0" />
-          <span>{okMsg}</span>
-        </div>
-      )}
+      <Alert message={error ?? ''} />
+      <Alert message={okMsg ?? ''} tone="success" />
 
       {/* Buscador */}
       <Card className="mb-5 p-4">
@@ -230,7 +219,7 @@ export default function Usuarios() {
               {loading ? (
                 <tr>
                   <td colSpan={5} className="py-10 text-center text-slate-400">
-                    Cargando listado de usuarios…
+                    <LoadingState text="Cargando usuarios…" />
                   </td>
                 </tr>
               ) : filtrados.length === 0 ? (
@@ -265,11 +254,11 @@ export default function Usuarios() {
                     <td className="px-5 py-4">
                       {u.rol === 'admin' ? (
                         <Badge tone="bg-blue-50 text-blue-700 ring-blue-300">
-                          Administrador
+                          {ROL_LABEL[u.rol]}
                         </Badge>
                       ) : (
                         <Badge tone="bg-orange-50 text-orange-700 ring-orange-300">
-                          Ejecutivo
+                          {ROL_LABEL[u.rol]}
                         </Badge>
                       )}
                     </td>
@@ -288,6 +277,7 @@ export default function Usuarios() {
                       <div className="flex items-center justify-end gap-2">
                         <button
                           onClick={() => abrirEditar(u)}
+                          disabled={cambiandoEstado !== null}
                           className="flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-700 transition hover:bg-slate-100"
                         >
                           <Edit2 className="h-3.5 w-3.5" />
@@ -295,7 +285,9 @@ export default function Usuarios() {
                         </button>
 
                         {u.id !== currentUser?.id && (
-                          <button
+                          <Button size="sm" variant="ghost"
+                            loading={cambiandoEstado === u.id}
+                            disabled={cambiandoEstado !== null}
                             onClick={() => toggleEstado(u)}
                             className={`flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-medium transition ${
                               u.activo
@@ -314,7 +306,7 @@ export default function Usuarios() {
                                 Activar
                               </>
                             )}
-                          </button>
+                          </Button>
                         )}
                       </div>
                     </td>
@@ -329,8 +321,8 @@ export default function Usuarios() {
       {/* Modal Crear / Editar */}
       {modalAbierto && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
-          <div className="w-full max-w-md rounded-2xl bg-white p-6 shadow-xl">
-            <h3 className="text-lg font-bold text-slate-900">
+          <div role="dialog" aria-modal="true" aria-labelledby="titulo-usuario" className="max-h-[90dvh] w-full max-w-md overflow-y-auto rounded-2xl bg-white p-6 shadow-xl">
+            <h3 id="titulo-usuario" className="text-lg font-bold text-slate-900">
               {usuarioEditando ? `Editar Usuario: ${usuarioEditando.nombre}` : 'Nuevo Usuario'}
             </h3>
             <p className="mt-1 text-xs text-slate-500">
@@ -341,10 +333,11 @@ export default function Usuarios() {
 
             <form onSubmit={handleGuardar} className="mt-4 space-y-3.5">
               <div>
-                <label className="block text-xs font-semibold text-slate-700">Nombre completo</label>
+                <label htmlFor="usuario-nombre" className="block text-xs font-semibold text-slate-700">Nombre completo</label>
                 <div className="relative mt-1">
                   <UserIcon className="absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
                   <input
+                    id="usuario-nombre" disabled={guardando}
                     type="text"
                     required
                     placeholder="Ej. Rodrigo Pérez"
@@ -356,10 +349,11 @@ export default function Usuarios() {
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-slate-700">Correo institucional</label>
+                <label htmlFor="usuario-email" className="block text-xs font-semibold text-slate-700">Correo institucional</label>
                 <div className="relative mt-1">
                   <Mail className="absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
                   <input
+                    id="usuario-email" disabled={guardando}
                     type="email"
                     required
                     placeholder="ejemplo@techo.org"
@@ -372,23 +366,28 @@ export default function Usuarios() {
 
               <div>
                 <label className="block text-xs font-semibold text-slate-700">Rol</label>
-                <select
+                <Select aria-label="Rol" disabled={guardando}
                   value={formRol}
-                  onChange={(e) => setFormRol(e.target.value as 'ejecutivo' | 'admin')}
+                  onChange={(e) => {
+                    const rol = e.target.value
+                    if (rol === 'admin' || rol === 'ventas' || rol === 'microcreditos') setFormRol(rol)
+                  }}
                   className="mt-1 w-full rounded-xl border border-slate-300 bg-white py-2 px-3 text-sm focus:border-brand-600 focus:outline-none focus:ring-1 focus:ring-brand-600"
                 >
-                  <option value="ejecutivo">Ejecutivo de Cobranzas</option>
-                  <option value="admin">Administrador General</option>
-                </select>
+                  <option value="ventas">Ventas</option>
+                  <option value="microcreditos">Microcreditos</option>
+                  <option value="admin">Admin</option>
+                </Select>
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-slate-700">
+                <label htmlFor="usuario-password" className="block text-xs font-semibold text-slate-700">
                   {usuarioEditando ? 'Nueva contraseña (opcional)' : 'Contraseña inicial'}
                 </label>
                 <div className="relative mt-1">
                   <Lock className="absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
                   <input
+                    id="usuario-password" disabled={guardando}
                     type="password"
                     required={!usuarioEditando}
                     placeholder={usuarioEditando ? 'Dejar vacío para no modificar' : 'Mínimo 6 caracteres'}
@@ -402,18 +401,19 @@ export default function Usuarios() {
               <div className="mt-6 flex justify-end gap-2 pt-2">
                 <button
                   type="button"
+                  disabled={guardando}
                   onClick={() => setModalAbierto(false)}
                   className="rounded-xl px-4 py-2 text-sm font-medium text-slate-600 hover:bg-slate-100"
                 >
                   Cancelar
                 </button>
-                <button
+                <Button
                   type="submit"
-                  disabled={guardando}
+                  loading={guardando}
                   className="rounded-xl bg-brand-900 px-4 py-2 text-sm font-semibold text-white transition hover:bg-brand-800 disabled:opacity-50"
                 >
                   {guardando ? 'Guardando…' : usuarioEditando ? 'Guardar Cambios' : 'Crear Usuario'}
-                </button>
+                </Button>
               </div>
             </form>
           </div>

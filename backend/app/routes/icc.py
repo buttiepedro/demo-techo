@@ -63,7 +63,7 @@ def extraer_variaciones(filas: object, anio: int) -> list[dict]:
 
 def usuario_icc():
     usuario = db.session.get(User, int(get_jwt_identity()))
-    if usuario is None or not usuario.activo:
+    if usuario is None or not usuario.activo or usuario.rol not in ('admin', 'microcreditos'):
         return None
     return usuario
 
@@ -83,7 +83,7 @@ def tasa_dict(tasa):
 @jwt_required()
 def historial_tasas():
     usuario = usuario_icc()
-    if usuario is None or usuario.rol not in ('admin', 'ejecutivo'):
+    if usuario is None or usuario.rol not in ('admin', 'microcreditos'):
         return {'error': 'No tenés acceso a las tasas de punitorios.'}, 403
     tasas = db.session.scalars(
         select(TasaPunitorio).order_by(TasaPunitorio.vigencia_desde.desc(), TasaPunitorio.id.desc())
@@ -97,7 +97,7 @@ def historial_tasas():
 @jwt_required()
 def registrar_tasa():
     usuario = usuario_icc()
-    if usuario is None or usuario.rol not in ('admin', 'ejecutivo'):
+    if usuario is None or usuario.rol not in ('admin', 'microcreditos'):
         return {'error': 'No tenés acceso a las tasas de punitorios.'}, 403
     datos = request.get_json(silent=True)
     if not isinstance(datos, dict):

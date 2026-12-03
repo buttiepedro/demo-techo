@@ -1,4 +1,6 @@
 import { useEffect, useState } from 'react'
+import { Alert, LoadingState } from './Feedback'
+import { InfoHelp } from './InfoHelp'
 import { AlertCircle, CheckCircle2 } from 'lucide-react'
 import { CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import { Badge, Button, Card, CardHeader, inputClass } from './ui'
@@ -103,27 +105,26 @@ export function ConsultaICC() {
               onChange={(e) => { setAnio(e.target.value); setError(''); setMensaje('') }}
               min={1900} max={2099} required disabled={cargando} />
           </label>
-          <Button type="submit" disabled={cargando}>{cargando ? 'Actualizando…' : 'Actualizar desde INDEC'}</Button>
+          <Button type="submit" loading={cargando}>{cargando ? 'Actualizando…' : 'Actualizar desde INDEC'}</Button>
         </form>
-        <p className="text-xs text-slate-600">
+        <div className="flex items-center gap-1 text-xs text-slate-500">Actualización y fijación de cuotas<InfoHelp title="Cómo se actualiza el ICC y se fija cada cuota">
           Actualización diaria a las 00:00 de Argentina; al arrancar se recupera una ejecución pendiente.
           TECHO considera definitivos los índices de dos o más meses atrás, aunque INDEC los marque como provisorios.
           Los datos sin marca provisoria también se consideran definitivos; no se vuelven a consultar.
           La cuota se fija cuando se obtiene el ICC publicado de dos meses antes de su vencimiento;
           una revisión posterior no modifica un importe ya fijado.
-        </p>
-        {error && <p role="alert" className="text-sm text-rose-700">{error} Se conservan los datos guardados.</p>}
-        {mensaje && <p role="status" className="text-sm text-emerald-700">{mensaje}</p>}
+        </InfoHelp></div>
+        {error && <Alert message={error}><p className="mt-1">Se conservan los datos guardados.</p></Alert>}
+        <Alert message={mensaje} tone="success" />
+        {!historial && !error && <LoadingState text="Cargando índices guardados…" />}
         {historial?.ultimaActualizacion && (
-          <p className={`text-xs ${historial.ultimaActualizacion.resultado === 'error' ? 'text-rose-700' : 'text-slate-600'}`}>
+          historial.ultimaActualizacion.resultado === 'error' ? <Alert inline message={`Última actualización ${historial.ultimaActualizacion.origen}: ${fecha(historial.ultimaActualizacion.fecha)} · ${historial.ultimaActualizacion.detalle}`} /> : <p className="text-xs text-slate-600">
             Última actualización {historial.ultimaActualizacion.origen}: {fecha(historial.ultimaActualizacion.fecha)} · {historial.ultimaActualizacion.detalle}
           </p>
         )}
         {historial?.ultimaProgramada && historial.ultimaProgramada.resultado === 'error'
           && historial.ultimaActualizacion?.origen !== 'programada' && (
-          <p role="alert" className="text-xs text-rose-700">
-            Última ejecución programada fallida: {fecha(historial.ultimaProgramada.fecha)} · {historial.ultimaProgramada.detalle}
-          </p>
+          <Alert inline message={`Última ejecución programada fallida: ${fecha(historial.ultimaProgramada.fecha)} · ${historial.ultimaProgramada.detalle}`} />
         )}
         {historial && (!historial.indices.length ? (
           <p className="text-sm text-slate-600">No hay índices guardados. Actualizá un año desde INDEC para consultarlos.</p>

@@ -1,4 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react'
+import { Alert, LoadingState } from './Feedback'
+import { InfoHelp } from './InfoHelp'
 import { solicitarApi } from '../lib/api'
 import { fmtDate } from '../lib/format'
 import { Button, Card, CardHeader, inputClass } from './ui'
@@ -73,12 +75,13 @@ export function TasaPunitorio() {
     <Card>
       <CardHeader title="Tasa anual de punitorios" subtitle="Carga manual independiente del ICC" />
       <div className="space-y-4 px-5 pb-5 pt-4">
-        <p className="text-sm text-slate-600">
+        <div className="flex items-center gap-1 text-xs text-slate-500">Carga y vigencia de tasas<InfoHelp title="Cómo se registra la tasa de punitorios">
           Registrá la tasa informada para el Banco Nación. Cargarla no activa punitorios por sí solo ni cambia la tasa de decisiones anteriores.
-        </p>
-        {cargando && <p role="status" className="text-sm text-slate-600">Cargando tasas…</p>}
+          Si cargás otra tasa para la misma fecha, la más reciente prevalece y las anteriores permanecen en el historial.
+        </InfoHelp></div>
+        {cargando && <LoadingState text="Cargando tasas…" />}
         {errorLista && <div>
-          <p role="alert" className="text-sm text-rose-700">{errorLista}</p>
+          <Alert message={errorLista} />
           <Button size="sm" variant="outline" onClick={() => setRevision((n) => n + 1)}>Volver a cargar</Button>
         </div>}
         {historial && !errorLista && <p className="text-sm text-slate-700">
@@ -99,13 +102,10 @@ export function TasaPunitorio() {
             <input className={`${inputClass} mt-1 block`} type="date" required value={vigencia}
               onChange={(e) => setVigencia(e.target.value)} disabled={guardando} />
           </label>
-          <Button type="submit" disabled={guardando}>{guardando ? 'Registrando…' : 'Registrar tasa'}</Button>
+          <Button type="submit" loading={guardando}>{guardando ? 'Registrando…' : 'Registrar tasa'}</Button>
         </form>
-        <p className="text-xs text-slate-500">
-          Si cargás otra tasa para la misma fecha, la más reciente prevalece y las anteriores permanecen en el historial.
-        </p>
-        {errorGuardar && <p role="alert" className="text-sm text-rose-700">{errorGuardar}</p>}
-        {mensaje && <p role="status" className="text-sm text-emerald-700">{mensaje}</p>}
+        <Alert message={errorGuardar} />
+        <Alert message={mensaje} tone="success" />
         {historial && !errorLista && <section>
           <h3 className="text-sm font-semibold text-slate-900">Historial de tasas</h3>
           {historial.tasas.length === 0 ? <p className="mt-2 text-sm text-slate-600">Sin tasas registradas.</p> :

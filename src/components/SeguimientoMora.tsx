@@ -1,4 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react'
+import { Alert, LoadingState } from './Feedback'
+import { InfoHelp } from './InfoHelp'
+import { Select } from './Select'
 import { Badge, Button, Card, CardHeader, inputClass } from './ui'
 import {
   etiquetaCuota, fmtCentavos, mensajeError, obtenerSeguimientoMora, registrarDecisionPunitorio, registrarSeguimientoMora,
@@ -82,7 +85,7 @@ export function SeguimientoMora({ creditoId, cuotas, onDecision }: { creditoId: 
   }
 
   const elegibles = cuotas.filter((cuota) =>
-    cuota.saldoCentavos > 0 || datos?.punitorios[cuota.ref])
+    !cuota.ref.startsWith('A-') && (cuota.saldoCentavos > 0 || datos?.punitorios[cuota.ref]))
   const cuotaSeleccionada = cuotas.find((cuota) => cuota.ref === ref)
 
   return (
@@ -90,48 +93,49 @@ export function SeguimientoMora({ creditoId, cuotas, onDecision }: { creditoId: 
       <CardHeader title="Seguimiento de mora" subtitle="Registro manual por crédito y decisiones de punitorios por cuota." />
       <div className="space-y-5 px-5 pb-5">
         {errorLista ? (
-          <div><p role="alert" className="text-sm text-rose-700">{errorLista}</p>
+          <div><Alert message={errorLista} />
             <Button size="sm" onClick={recargar}>Volver a cargar</Button></div>
         ) : !datos ? (
-          <p role="status" className="text-sm text-slate-600">Cargando seguimiento…</p>
+          <LoadingState text="Cargando seguimiento…" />
         ) : (
           <>
             <p className="text-sm text-slate-700">Estado registrado: <Badge>{estados[datos.estado]}</Badge></p>
             <form className="space-y-3" onSubmit={(evento) => { void guardarEstado(evento) }}>
               <fieldset disabled={guardando} className="space-y-3">
                 <label className="block text-sm font-medium text-slate-700">Estado de seguimiento
-                  <select className={`${inputClass} mt-1 block`} value={estado}
+                  <Select aria-label="Estado de seguimiento" className={`${inputClass} mt-1`} value={estado}
                     onChange={(e) => setEstado(e.target.value as EstadoSeguimiento)}>
                     <option value="sin_contacto">Sin contacto</option>
                     <option value="en_contacto">En contacto</option>
                     <option value="negociacion">En negociación</option>
                     <option value="incumplimiento">Incumplimiento de acuerdo</option>
-                  </select>
+                  </Select>
                 </label>
                 <label className="block text-sm font-medium text-slate-700">Detalle del seguimiento
                   <textarea className={`${inputClass} mt-1 block w-full`} required rows={2} maxLength={1000}
                     value={detalle} onChange={(e) => setDetalle(e.target.value)} />
                 </label>
-                <Button type="submit" disabled={!detalle.trim()}>Registrar seguimiento</Button>
+                <Button type="submit" loading={guardando} disabled={!detalle.trim()}>Registrar seguimiento</Button>
               </fieldset>
             </form>
 
             <div className="space-y-3 border-t border-slate-100 pt-4">
-              <h3 className="text-sm font-semibold text-slate-900">Decisión sobre punitorios por cuota</h3>
-              <p className="text-xs text-slate-600">Al habilitar se fija la tasa vigente y se calculan punitorios desde el día siguiente al vencimiento. Al desactivar, lo acumulado se conserva; al reactivar se cobran también los días intermedios.</p>
-              {elegibles.length === 0 ? <p className="text-sm text-slate-600">No hay cuotas con saldo pendiente.</p> : (
+              <div className="flex items-center gap-1"><h3 className="text-sm font-semibold text-slate-900">Decisión sobre punitorios por cuota</h3>
+                <InfoHelp title="Cómo se calculan los punitorios">Los anticipos no generan punitorios. En las cuotas financiadas, al habilitar se fija la tasa vigente y se calculan punitorios desde el día siguiente al vencimiento. Al desactivar, lo acumulado se conserva; al reactivar se cobran también los días intermedios.</InfoHelp>
+              </div>
+              {elegibles.length === 0 ? <p className="text-sm text-slate-600">No hay cuotas financiadas con saldo pendiente ni punitorios habilitados.</p> : (
                 <form className="space-y-3" onSubmit={(evento) => {
                   evento.preventDefault()
                   void guardarDecision(cuotaSeleccionada?.punitorios?.requiereConfirmacion ? true : !(datos.punitorios[ref] ?? false))
                 }}>
                   <fieldset disabled={guardando} className="space-y-3">
                     <label className="block text-sm font-medium text-slate-700">Cuota
-                      <select className={`${inputClass} mt-1 block`} required value={ref} onChange={(e) => setRef(e.target.value)}>
+                      <Select aria-label="Cuota" className={`${inputClass} mt-1`} required value={ref} onChange={(e) => setRef(e.target.value)}>
                         <option value="">Seleccionar cuota</option>
                         {elegibles.map((cuota) => <option key={cuota.ref} value={cuota.ref}>
                           {etiquetaCuota(cuota.ref)} · {fmtDate(cuota.vencimiento)} · {cuota.punitorios?.requiereConfirmacion ? 'Confirmación pendiente' : datos.punitorios[cuota.ref] ? 'Habilitados' : 'Desactivados'}
                         </option>)}
-                      </select>
+                      </Select>
                     </label>
                     {cuotaSeleccionada?.punitorios?.requiereConfirmacion && <p className="text-xs text-amber-700">
                       La decisión anterior solo era informativa. Confirmá para activar el cálculo con la tasa vigente.
@@ -145,7 +149,7 @@ export function SeguimientoMora({ creditoId, cuotas, onDecision }: { creditoId: 
                       <textarea className={`${inputClass} mt-1 block w-full`} required rows={2} maxLength={1000}
                         value={motivo} onChange={(e) => setMotivo(e.target.value)} />
                     </label>
-                    <Button type="submit" disabled={!ref || !motivo.trim()}>
+                    <Button type="submit" loading={guardando} disabled={!ref || !motivo.trim()}>
                       {cuotaSeleccionada?.punitorios?.requiereConfirmacion ? 'Confirmar cálculo'
                         : ref && datos.punitorios[ref] ? 'Desactivar punitorios' : 'Habilitar punitorios'}
                     </Button>
@@ -157,9 +161,9 @@ export function SeguimientoMora({ creditoId, cuotas, onDecision }: { creditoId: 
                 </form>
               )}
             </div>
-            {errorGuardar && <div><p role="alert" className="text-sm text-rose-700">{errorGuardar}</p>
+            {errorGuardar && <div><Alert message={errorGuardar} />
               <Button size="sm" variant="outline" onClick={recargar}>Actualizar seguimiento</Button></div>}
-            {confirmacion && <p role="status" className="text-sm text-emerald-700">{confirmacion}</p>}
+            <Alert message={confirmacion} tone="success" />
 
             <div className="space-y-3 border-t border-slate-100 pt-4">
               <h3 className="text-sm font-semibold text-slate-900">Historial de seguimiento</h3>

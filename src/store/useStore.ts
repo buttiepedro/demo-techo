@@ -22,7 +22,7 @@ export interface NuevoCredito {
   adelantoCuotas: number
   plazoCuotas: number
   tasaAnual: number
-  diaVencimiento?: 5 | 10 | 20
+  diaVencimiento?: number
   ejecutivoAsignado?: string
   vencimientoAdelanto: string
   vencimientoPrimeraCuota: string

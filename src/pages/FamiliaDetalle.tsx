@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
+import { Select } from '../components/Select'
 import {
   ArrowLeft,
   Plus,
@@ -8,7 +9,6 @@ import {
   CalendarClock,
   HardHat,
   Receipt,
-  CheckCircle2,
   Phone,
   MapPin,
   UserCheck,
@@ -19,6 +19,7 @@ import {
   FileText,
 } from 'lucide-react'
 import { PageHeader } from '../components/Layout'
+import { Alert } from '../components/Feedback'
 import {
   Badge,
   Button,
@@ -315,11 +316,11 @@ export default function FamiliaDetalle() {
                   </div>
 
                   <Field label="Medio de cobro">
-                    <select className={inputClass} value={medio} onChange={(e) => setMedio(e.target.value as MedioPago)}>
+                    <Select aria-label="Medio de cobro" className={inputClass} value={medio} onChange={(e) => setMedio(e.target.value as MedioPago)}>
                       {(Object.keys(MEDIO_LABEL) as MedioPago[]).map((m) => (
                         <option key={m} value={m}>{MEDIO_LABEL[m]}</option>
                       ))}
-                    </select>
+                    </Select>
                   </Field>
 
                   <Field label="Link o URL del Comprobante (opcional)">
@@ -390,12 +391,7 @@ export default function FamiliaDetalle() {
                     Registrar e Imputar por FIFO
                   </Button>
 
-                  {okMsg && (
-                    <div className="flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-800">
-                      <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
-                      <span>{okMsg}</span>
-                    </div>
-                  )}
+                  <Alert message={okMsg ?? ''} tone="success" />
                 </div>
               </Card>
 

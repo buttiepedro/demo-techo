@@ -1,5 +1,5 @@
 import { ESTADO_CREDITO_LABEL } from '../domain/finance'
-import { solicitarApi } from './api'
+import { descargarArchivo, solicitarApi } from './api'
 
 export const MEDIOS_COBRO = {
   transferencia: 'Transferencia',
@@ -37,7 +37,7 @@ export interface CreditoCobranza {
   familia: string
   telefono: string | null
   barrio: string | null
-  diaVencimiento: 5 | 10 | 20
+  diaVencimiento: number
   ejecutivo: { id: number; nombre: string }
   pendiente: CuotaCobranza | null
   proximoVencimiento: string | null
@@ -46,6 +46,7 @@ export interface CreditoCobranza {
   saldoTotalCentavos: number
   tieneCuotasSinICC: boolean
   estado: EstadoCartera
+  vinculadoOdoo: boolean
 }
 
 export const ESTADO_CARTERA_LABEL = { ...ESTADO_CREDITO_LABEL, sin_plan: 'Sin plan' }
@@ -66,6 +67,7 @@ export interface PagoPorMedio {
   medio: MedioCobro
   montoCentavos: number
   comprobanteUrl: string
+  diarioOdooId?: number
 }
 
 export interface NuevoCobro {
@@ -85,6 +87,13 @@ export interface CobroRegistrado {
   imputaciones: { cuotaRef: string; montoCentavos: number }[]
   imputacionesPunitorio: { cuotaRef: string; montoCentavos: number }[]
   precancelacion: CotizacionPrecancelacion | null
+  comprobante: { numero: string } | null
+  odoo: {
+    estado: 'sincronizado' | 'pendiente' | 'pendiente_comprobantes' | 'pendiente_factura_total'
+    error: string | null
+    pendienteComprobantesCentavos: number
+    pagos: { id: number | null; etapa: string; diarioId: number }[]
+  } | null
 }
 
 export interface CotizacionPrecancelacion {
@@ -105,6 +114,63 @@ export interface NuevaPrecancelacion extends NuevoCobro {
 }
 
 export interface DetalleCreditoCobranza {
+  integracionOdoo: {
+    habilitado: boolean
+    facturaAnticipo: string | null
+    facturaSaldo: string | null
+    etapaSaldo: string
+    error: string | null
+    errorDevengamiento: string | null
+    errorIcc: string | null
+    advertencia: string
+    interesesHabilitados: boolean
+    notasIccHabilitadas: boolean
+    notasPunitorioHabilitadas: boolean
+    precancelacionesHabilitadas: boolean
+    requiereRevisionContable: boolean
+    devengamientos: {
+      cuotaRef: string
+      montoCentavos: number
+      etapa: string
+      numero: string | null
+      error: string | null
+    }[]
+    notasIcc: {
+      cuotaRef: string
+      montoCentavos: number
+      etapa: string
+      numero: string | null
+      error: string | null
+    }[]
+    notasInteres: {
+      cuotaRef: string
+      montoCentavos: number
+      etapa: string
+      numero: string | null
+      error: string | null
+    }[]
+    notasPunitorio: {
+      cobroId: number
+      cuotaRef: string
+      montoCentavos: number
+      etapa: string
+      numero: string | null
+      error: string | null
+    }[]
+    ajustesPrecancelacion: {
+      cobroId: number
+      cuotaRef: string
+      montoCentavos: number
+      etapa: string
+      numero: string | null
+      error: string | null
+      interesBonificadoCentavos: number
+      repartoVigente: boolean
+      iccComplementarioCentavos: number
+      redondeoCentavos: number
+      tipoDocumento: 'nota' | 'asiento' | 'sin_ajuste'
+    }[]
+  } | null
   credito: CreditoCobranza
   cuotas: CuotaCobranza[]
   cobros: CobroRegistrado[]
@@ -163,8 +229,24 @@ export const obtenerDetalleCredito = (id: number, signal?: AbortSignal) =>
   solicitar<DetalleCreditoCobranza>(`/${id}`, { signal })
 export const listarCobros = (id: number, signal?: AbortSignal) =>
   solicitar<{ cobros: CobroRegistrado[] }>(`/${id}/cobros`, { signal })
+export const descargarComprobante = (creditoId: number, cobro: CobroRegistrado) => {
+  if (!cobro.comprobante) throw new Error('Este cobro no tiene comprobante generado por la app.')
+  return descargarArchivo(
+    `/cobranzas/${creditoId}/cobros/${cobro.id}/comprobante`,
+    `comprobante-${cobro.comprobante.numero}.pdf`,
+  )
+}
 export const registrarCobro = (id: number, datos: NuevoCobro) =>
   solicitar<{ cobro: CobroRegistrado }>(`/${id}/cobros`, { method: 'POST', body: JSON.stringify(datos) })
+export interface DiarioOdoo {
+  id: number
+  nombre: string
+  tipo: 'bank' | 'cash'
+}
+export const listarDiariosOdoo = (id: number, signal?: AbortSignal) =>
+  solicitar<{ diarios: DiarioOdoo[] }>(`/${id}/odoo/diarios`, { signal })
+export const sincronizarCreditoOdoo = (id: number) =>
+  solicitar<{ integracionOdoo: DetalleCreditoCobranza['integracionOdoo'] }>(`/${id}/odoo/sincronizar`, { method: 'POST' })
 export const cotizarPrecancelacion = (id: number, signal?: AbortSignal) =>
   solicitar<{ cotizacion: CotizacionPrecancelacion }>(`/${id}/precancelacion`, { signal })
 export const registrarPrecancelacion = (id: number, datos: NuevaPrecancelacion) =>
@@ -194,5 +276,12 @@ export const etiquetaCuota = (ref: string) => ref.replace(/^A-/, 'Adelanto ').re
 export const mensajeCobroRegistrado = (cobro: CobroRegistrado, familia: string) => {
   const excedente = cobro.saldoFavorCentavos
     ? ` ${fmtCentavos(cobro.saldoFavorCentavos)} quedaron como saldo a favor.` : ''
-  return `Cobro de ${fmtCentavos(cobro.totalCentavos)} registrado para ${familia}.${excedente}`
+  const odoo = !cobro.odoo ? '' : cobro.odoo.estado === 'sincronizado'
+    ? ' Pago registrado y aplicado en Odoo según las imputaciones; la conciliación bancaria es posterior.'
+    : ` Atención: el cobro ya está guardado en la app; ${cobro.odoo.estado === 'pendiente_factura_total'
+      ? 'el recibo se registró en Odoo; la aplicación y la factura total se completan al cancelar el anticipo'
+      : cobro.odoo.estado === 'pendiente_comprobantes'
+      ? 'el dinero se registró en Odoo pero requiere comprobantes para terminar de aplicarlo'
+      : `Odoo sigue pendiente${cobro.odoo.error ? `: ${cobro.odoo.error}` : ''}`}. No vuelvas a cargarlo: revisá la sincronización en la ficha.`
+  return `Cobro de ${fmtCentavos(cobro.totalCentavos)} registrado para ${familia}.${excedente}${odoo}`
 }

@@ -38,7 +38,7 @@ interface Spec {
   telefono: string
   barrio: string
   ejecutivoAsignado: string
-  diaVencimiento: 5 | 10 | 20
+  diaVencimiento: number
   modeloVivienda: string
   montoTotal: number
   adelantoPct: number

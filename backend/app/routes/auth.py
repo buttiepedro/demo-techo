@@ -1,6 +1,8 @@
 import re
+import click
 from datetime import datetime, timedelta
 from flask import Blueprint, request, jsonify
+from flask.cli import with_appcontext
 from flask_jwt_extended import (
     create_access_token,
     create_refresh_token,
@@ -8,7 +10,7 @@ from flask_jwt_extended import (
     get_jwt_identity,
     get_jwt
 )
-from app.models import db, User, RefreshToken
+from app.models import db, User, RefreshToken, ROLES
 
 auth_bp = Blueprint('auth', __name__, url_prefix='/api/auth')
 
@@ -21,19 +23,43 @@ def validar_credenciales(email: str, password: str):
         return 'La contraseña debe tener al menos 6 caracteres'
     return None
 
+
+@click.command('crear-admin-inicial')
+@click.option('--nombre', prompt='Nombre')
+@click.option('--email', prompt='Correo')
+@click.password_option(prompt='Contraseña', confirmation_prompt='Repetí la contraseña')
+@with_appcontext
+def crear_admin_inicial(nombre, email, password):
+    """Crea el primer administrador en una base sin usuarios."""
+    nombre, email = nombre.strip(), email.strip().lower()
+    if User.query.first() is not None:
+        raise click.ClickException('La base ya tiene usuarios. Usá la gestión de usuarios de la app.')
+    if not nombre or len(nombre) > 100 or len(email) > 120:
+        raise click.ClickException('Nombre o correo inválido.')
+    error = validar_credenciales(email, password)
+    if error:
+        raise click.ClickException(error)
+    if len(password.encode('utf-8')) > 72:
+        raise click.ClickException('La contraseña no puede superar 72 bytes.')
+    usuario = User(nombre=nombre, email=email, rol='admin', activo=True)
+    usuario.set_password(password)
+    db.session.add(usuario)
+    db.session.commit()
+    click.echo('Administrador inicial creado.')
+
 @auth_bp.route('/register', methods=['POST'])
 @jwt_required()
 def register():
     """Solo administradores pueden crear nuevos usuarios en producción."""
-    claims = get_jwt()
-    if claims.get('rol') != 'admin':
+    admin = db.session.get(User, int(get_jwt_identity()))
+    if admin is None or not admin.activo or admin.rol != 'admin':
         return jsonify({'error': 'Solo administradores pueden dar de alta nuevos usuarios'}), 403
 
     data = request.get_json() or {}
     nombre = data.get('nombre', '').strip()
     email = data.get('email', '').strip().lower()
     password = data.get('password', '')
-    rol = data.get('rol', 'ejecutivo').strip().lower()
+    rol = data.get('rol', 'microcreditos').strip().lower()
 
     if not nombre:
         return jsonify({'error': 'El nombre es obligatorio'}), 400
@@ -42,7 +68,7 @@ def register():
     if error_val:
         return jsonify({'error': error_val}), 400
 
-    if rol not in ('admin', 'ejecutivo'):
+    if rol not in ROLES:
         return jsonify({'error': 'Rol no permitido'}), 400
 
     if User.query.filter_by(email=email).first():

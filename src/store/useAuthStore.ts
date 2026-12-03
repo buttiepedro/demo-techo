@@ -1,10 +1,17 @@
 import { create } from 'zustand'
 
+export type Rol = 'admin' | 'ventas' | 'microcreditos'
+export const ROL_LABEL: Record<Rol, string> = {
+  admin: 'Admin',
+  ventas: 'Ventas',
+  microcreditos: 'Microcreditos',
+}
+
 export interface User {
   id: number
   nombre: string
   email: string
-  rol: 'admin' | 'ejecutivo'
+  rol: Rol
   activo: boolean
 }
 

@@ -1,11 +1,11 @@
 import { useEffect } from 'react'
 import { Navigate, useLocation } from 'react-router-dom'
-import { useAuthStore } from '../store/useAuthStore'
+import { useAuthStore, type Rol } from '../store/useAuthStore'
 import { HouseLoader } from './HouseLoader'
 
 interface ProtectedRouteProps {
   children: JSX.Element
-  allowedRoles?: ('admin' | 'ejecutivo')[]
+  allowedRoles?: Rol[]
 }
 
 export function ProtectedRoute({ children, allowedRoles }: ProtectedRouteProps) {
@@ -31,7 +31,7 @@ export function ProtectedRoute({ children, allowedRoles }: ProtectedRouteProps) 
   }
 
   if (allowedRoles && !allowedRoles.includes(user.rol)) {
-    return <Navigate to="/" replace />
+    return <Navigate to={user.rol === 'ventas' ? '/ventas' : '/'} replace />
   }
 
   return children

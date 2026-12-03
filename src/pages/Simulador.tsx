@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
+import { Select } from '../components/Select'
 import { Calculator, Sparkles, FileCheck2 } from 'lucide-react'
 import { PageHeader } from '../components/Layout'
 import { Badge, Button, Card, CardHeader, Field, Stat, inputClass } from '../components/ui'
@@ -38,6 +39,8 @@ export default function Simulador() {
       adelantoCuotas,
       plazoCuotas: plazo,
       tasaAnual: tasa / 100,
+      diaVencimiento: 10,
+      ejecutivoAsignado: 'Simulación',
       vencimientoAdelanto: vencAdelanto,
       vencimientoPrimeraCuota: vencPrimera,
       pagos: [],
@@ -61,6 +64,8 @@ export default function Simulador() {
       adelantoCuotas,
       plazoCuotas: plazo,
       tasaAnual: tasa / 100,
+      diaVencimiento: 10,
+      ejecutivoAsignado: 'Simulación',
       vencimientoAdelanto: vencAdelanto,
       vencimientoPrimeraCuota: vencPrimera,
     })
@@ -70,14 +75,14 @@ export default function Simulador() {
   return (
     <div>
       <PageHeader
-        title="Simulador de créditos"
-        subtitle="Probá un plan de pagos sin crear créditos en la cartera operativa."
+        title="Simulador de cotizaciones"
+        subtitle="Simulación local para Ventas: no crea cotizaciones en Odoo ni créditos en la cartera operativa."
       />
 
       <div className="grid gap-5 lg:grid-cols-5">
         {/* Form */}
         <Card className="lg:col-span-2">
-          <CardHeader title="Parámetros del crédito" />
+          <CardHeader title="Parámetros de la cotización" />
           <div className="space-y-4 p-5">
             <div className="grid grid-cols-2 gap-3">
               <Field label="Familia">
@@ -127,20 +132,20 @@ export default function Simulador() {
 
             <div className="grid grid-cols-2 gap-3">
               <Field label="Adelanto en (cuotas)">
-                <select className={inputClass} value={adelantoCuotas}
+                <Select aria-label="Adelanto en cuotas" className={inputClass} value={adelantoCuotas}
                   onChange={(e) => setAdelantoCuotas(+e.target.value)}>
                   {[1, 2, 3, 4, 5, 6].map((n) => (
                     <option key={n} value={n}>{n} {n === 1 ? 'pago' : 'cuotas'}</option>
                   ))}
-                </select>
+                </Select>
               </Field>
               <Field label="Plazo del crédito">
-                <select className={inputClass} value={plazo}
+                <Select aria-label="Plazo del crédito" className={inputClass} value={plazo}
                   onChange={(e) => setPlazo(+e.target.value)}>
                   {Array.from({ length: 24 }, (_, i) => i + 1).map((n) => (
                     <option key={n} value={n}>{n} cuotas</option>
                   ))}
-                </select>
+                </Select>
               </Field>
             </div>
 
@@ -171,9 +176,9 @@ export default function Simulador() {
         <div className="space-y-5 lg:col-span-3">
           <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
             <Stat label="Monto financiado" value={fmtMoneyShort(financiado)} icon={<Calculator className="h-4 w-4" />} />
-            <Stat label="1ª cuota (francés)" value={fmtMoney(primeraCuota)} tone="brand" icon={<Sparkles className="h-4 w-4" />} />
+            <Stat label="1ª cuota (francés)" value={fmtMoney(primeraCuota)} tone="brand" info="La primera cuota se calcula por sistema francés, con la tasa mensual equivalente a la tasa efectiva anual del contrato. Las posteriores se proyectan con el ICC disponible." icon={<Sparkles className="h-4 w-4" />} />
             <Stat label="Cuota adelanto" value={fmtMoney(totalAdelanto / adelantoCuotas)} hint={`× ${adelantoCuotas}`} />
-            <Stat label="Total plan (proyectado)" value={fmtMoneyShort(totalPlan)} hint="Adelanto + cuotas indexadas" />
+            <Stat label="Total plan (proyectado)" value={fmtMoneyShort(totalPlan)} info="Adelanto más cuotas indexadas según la proyección. Es una simulación local, no una cotización real de Odoo." />
           </div>
 
           <Card>

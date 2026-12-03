@@ -5,14 +5,21 @@ import Dashboard from './pages/Dashboard'
 import CreditoCobranzaDetalle from './pages/CreditoCobranzaDetalle'
 import Indices from './pages/Indices'
 import Simulador from './pages/Simulador'
-import Familias from './pages/Familias'
+import Proyectos from './pages/Proyectos'
 import FamiliaDetalle from './pages/FamiliaDetalle'
-import Odoo from './pages/Odoo'
 import Usuarios from './pages/Usuarios'
 import Login from './pages/Login'
+import Ventas from './pages/Ventas'
+import Cotizaciones from './pages/Cotizaciones'
+import { AppFeedback } from './components/Feedback'
 
 export default function App() {
+  const operativa = (pagina: JSX.Element) => (
+    <ProtectedRoute allowedRoles={['admin', 'microcreditos']}>{pagina}</ProtectedRoute>
+  )
   return (
+    <>
+    <AppFeedback />
     <Routes>
       {/* Ruta pública */}
       <Route path="/login" element={<Login />} />
@@ -24,14 +31,16 @@ export default function App() {
           <ProtectedRoute>
             <Layout>
               <Routes>
-                <Route path="/" element={<Dashboard />} />
-                <Route path="/cobranzas/:creditoId" element={<CreditoCobranzaDetalle />} />
-                <Route path="/indices" element={<Indices />} />
-                <Route path="/simulador" element={<Simulador />} />
-                <Route path="/familias" element={<Familias />} />
-                <Route path="/familias/:id" element={<Navigate to="/familias" replace />} />
-                <Route path="/simulador/ejemplos/:id" element={<FamiliaDetalle />} />
-                <Route path="/odoo" element={<Odoo />} />
+                <Route path="/ventas" element={<ProtectedRoute allowedRoles={['admin', 'ventas']}><Ventas /></ProtectedRoute>} />
+                <Route path="/cotizaciones" element={<ProtectedRoute allowedRoles={['admin', 'ventas']}><Cotizaciones /></ProtectedRoute>} />
+                <Route path="/" element={operativa(<Dashboard />)} />
+                <Route path="/cobranzas/:creditoId" element={operativa(<CreditoCobranzaDetalle />)} />
+                <Route path="/indices" element={operativa(<Indices />)} />
+                <Route path="/simulador" element={<ProtectedRoute allowedRoles={['ventas']}><Simulador /></ProtectedRoute>} />
+                <Route path="/proyectos" element={operativa(<Proyectos />)} />
+                <Route path="/familias" element={<Navigate to="/proyectos" replace />} />
+                <Route path="/familias/:id" element={<Navigate to="/proyectos" replace />} />
+                <Route path="/simulador/ejemplos/:id" element={<ProtectedRoute allowedRoles={['ventas']}><FamiliaDetalle /></ProtectedRoute>} />
 
                 {/* Ruta estrictamente exclusiva para Administradores */}
                 <Route
@@ -48,5 +57,6 @@ export default function App() {
         }
       />
     </Routes>
+    </>
   )
 }

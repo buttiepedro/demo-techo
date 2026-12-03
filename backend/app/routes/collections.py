@@ -2,7 +2,7 @@ from datetime import date, datetime, timedelta, timezone
 from urllib.parse import urlsplit
 from uuid import UUID
 
-from flask import Blueprint, abort, request
+from flask import Blueprint, Response, abort, request
 from flask_jwt_extended import get_jwt_identity, jwt_required
 from sqlalchemy import select
 from sqlalchemy.orm import joinedload, selectinload
@@ -10,12 +10,15 @@ from werkzeug.exceptions import HTTPException
 
 from app.collections import (
     ActivacionPunitorio, Cobro, ComponenteCuota, CreditoCobranza, CuotaCobranza, DecisionPunitorio, EntradaBitacora,
-    ImputacionCobro, ImputacionPunitorio, MedioCobro, PlanFinanciero, Precancelacion, SeguimientoMora,
+    ComprobanteCobro, ImputacionCobro, ImputacionPunitorio, MedioCobro, PlanFinanciero, Precancelacion, SeguimientoMora,
     fecha_operativa, fin_de_mes,
 )
 from app.finance import importe_precancelacion
 from app.models import TasaPunitorio, User, db
 from app.punitorios import ErrorPunitorio, calcular_punitorios
+from app.odoo import ErrorOdoo
+from app import payment_sync
+from app.receipts import guardar_comprobante, numero_comprobante, renderizar_pdf
 
 
 cobranzas_bp = Blueprint('cobranzas', __name__, url_prefix='/api/cobranzas')
@@ -32,9 +35,14 @@ def error_punitorio(error):
     return {'error': str(error)}, 409
 
 
+@cobranzas_bp.errorhandler(ErrorOdoo)
+def error_odoo(error):
+    return {'error': str(error)}, 502
+
+
 def usuario_activo():
     usuario = db.session.get(User, int(get_jwt_identity()))
-    if usuario is None or not usuario.activo or usuario.rol not in ('admin', 'ejecutivo'):
+    if usuario is None or not usuario.activo or usuario.rol not in ('admin', 'microcreditos'):
         abort(403, 'No tenés acceso a cobranzas.')
     return usuario
 
@@ -107,6 +115,7 @@ def credito_dict(credito, hoy, punitorios):
         'saldoTotalCentavos': sum(cuota.saldo + punitorios.get(cuota.id, {}).get('saldoCentavos', 0) for cuota in impagas),
         'tieneCuotasSinICC': any(not importe_fijado(cuota) for cuota in impagas),
         'estado': estado,
+        'vinculadoOdoo': credito.venta_odoo is not None,
     }
 
 
@@ -140,7 +149,10 @@ def resumen_cartera(creditos, hoy, punitorios_por_credito):
 
 
 def medio_dict(medio):
-    return {'medio': medio.medio, 'montoCentavos': medio.monto_centavos, 'comprobanteUrl': medio.comprobante_url}
+    resultado = {'medio': medio.medio, 'montoCentavos': medio.monto_centavos, 'comprobanteUrl': medio.comprobante_url}
+    if medio.envio_odoo is not None:
+        resultado['diarioOdooId'] = medio.envio_odoo.diario_id
+    return resultado
 
 
 def cobro_dict(cobro):
@@ -157,6 +169,8 @@ def cobro_dict(cobro):
             {'cuotaRef': i.cuota.ref, 'montoCentavos': i.monto_centavos} for i in cobro.imputaciones_punitorio
         ],
         'precancelacion': cotizacion_guardada(cobro.precancelacion) if cobro.precancelacion else None,
+        'comprobante': {'numero': numero_comprobante(cobro.id)} if cobro.comprobante else None,
+        'odoo': payment_sync.estado_cobro(cobro),
     }
 
 
@@ -193,6 +207,7 @@ def detalle_credito(credito_id):
         'cuotas': [cuota_dict(cuota, hoy, punitorios) for cuota in credito.cuotas],
         'cobros': cobros_del_credito(credito.id),
         'vistaPreviaICC': vista_previa(credito, plan) if plan is not None else None,
+        'integracionOdoo': payment_sync.estado_credito(credito),
         'planFinanciero': {
             'capitalCentavos': plan.capital_centavos,
             'tasaAnualEfectivaPct': str(plan.tasa_anual * 100),
@@ -208,11 +223,45 @@ def detalle_credito(credito_id):
     }
 
 
+@cobranzas_bp.get('/<int:credito_id>/odoo/diarios')
+@jwt_required()
+def diarios_odoo(credito_id):
+    credito = credito_visible(usuario_activo(), credito_id)
+    return {'diarios': payment_sync.listar_diarios(credito)}
+
+
+@cobranzas_bp.post('/<int:credito_id>/odoo/sincronizar')
+@jwt_required()
+def sincronizar_odoo(credito_id):
+    credito = credito_visible(usuario_activo(), credito_id)
+    correcto = payment_sync.sincronizar_credito(credito)
+    estado = payment_sync.estado_credito(credito)
+    if not correcto:
+        return {'error': estado['error'] or 'La sincronización sigue pendiente.', 'integracionOdoo': estado}, 502
+    return {'integracionOdoo': estado}
+
+
 @cobranzas_bp.get('/<int:credito_id>/cobros')
 @jwt_required()
 def historial_cobros(credito_id):
     credito_visible(usuario_activo(), credito_id)
     return {'cobros': cobros_del_credito(credito_id)}
+
+
+@cobranzas_bp.get('/<int:credito_id>/cobros/<int:cobro_id>/comprobante')
+@jwt_required()
+def descargar_comprobante(credito_id, cobro_id):
+    credito_visible(usuario_activo(), credito_id)
+    comprobante = db.session.scalar(
+        select(ComprobanteCobro).join(Cobro, ComprobanteCobro.cobro_id == Cobro.id)
+        .where(Cobro.credito_id == credito_id, Cobro.id == cobro_id)
+    )
+    if comprobante is None:
+        abort(404, 'Este cobro no tiene un comprobante generado por la app.')
+    return Response(renderizar_pdf(comprobante.datos), mimetype='application/pdf', headers={
+        'Content-Disposition': f'attachment; filename="comprobante-{numero_comprobante(cobro_id)}.pdf"',
+        'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff',
+    })
 
 
 def entrada_dict(entrada):
@@ -361,6 +410,8 @@ def registrar_decision_punitorio(credito_id, ref):
     datos = request.get_json(silent=True)
     if not isinstance(datos, dict) or type(datos.get('habilitado')) is not bool or type(datos.get('estadoAnterior')) is not bool:
         abort(400, 'La decisión sobre punitorios no es válida.')
+    if cuota.ref.startswith('A-') and datos['habilitado']:
+        abort(409, 'El anticipo no admite punitorios; solo aplican a cuotas financiadas.')
     detalle = detalle_seguimiento(datos)
     anterior = db.session.scalar(
         select(DecisionPunitorio).filter_by(cuota_id=cuota.id).order_by(DecisionPunitorio.id.desc()).limit(1)
@@ -441,7 +492,12 @@ def validar_cobro(datos):
                 _ = enlace.port
             except ValueError:
                 abort(400, 'El comprobante debe ser un enlace HTTP o HTTPS válido.')
-        normalizados.append({'medio': medio['medio'], 'montoCentavos': monto, 'comprobanteUrl': url})
+        normalizado = {'medio': medio['medio'], 'montoCentavos': monto, 'comprobanteUrl': url}
+        if 'diarioOdooId' in medio:
+            if type(medio['diarioOdooId']) is not int or medio['diarioOdooId'] < 1:
+                abort(400, 'La cuenta de destino Odoo no es válida.')
+            normalizado['diarioOdooId'] = medio['diarioOdooId']
+        normalizados.append(normalizado)
     return solicitud_id, nota.strip(), normalizados
 
 
@@ -458,6 +514,7 @@ def registrar_cobro(credito_id):
             abort(409, 'El identificador ya corresponde a otro cobro. Revisá el historial antes de reintentar.')
         return {'cobro': cobro_dict(existente)}, 200
 
+    diarios = payment_sync.validar_destinos(credito, medios)
     instante = datetime.now(timezone.utc)
     hoy = fecha_operativa(instante)
     corte = fin_de_mes(hoy)
@@ -493,9 +550,12 @@ def registrar_cobro(credito_id):
     )
     db.session.add(cobro)
     db.session.flush()
-    resultado = cobro_dict(cobro)
+    guardar_comprobante(cobro, credito, punitorios)
+    payment_sync.encolar(cobro, medios, diarios)
     db.session.commit()
-    return {'cobro': resultado}, 201
+    if diarios is not None:
+        payment_sync.sincronizar_credito(credito, automatico=True)
+    return {'cobro': cobro_dict(cobro)}, 201
 
 
 def cotizacion_guardada(precancelacion):
@@ -517,7 +577,10 @@ def cotizar_precancelacion(credito, hoy):
     plan = db.session.scalar(select(PlanFinanciero).filter_by(credito_id=credito.id))
     if plan is None:
         abort(409, 'Este crédito no tiene un plan financiero con tasa contractual.')
-    actuales = [c for c in credito.cuotas if c.vencimiento.replace(day=1) == hoy.replace(day=1)]
+    actuales = [
+        c for c in credito.cuotas
+        if c.componente is not None and c.vencimiento.replace(day=1) == hoy.replace(day=1)
+    ]
     if len(actuales) != 1:
         abort(409, 'El plan debe tener una única cuota correspondiente al mes actual.')
     actual = actuales[0]
@@ -566,6 +629,18 @@ def registrar_precancelacion(credito_id):
     cotizacion_solicitada = datos.get('cotizacion')
     if not isinstance(cotizacion_solicitada, dict):
         abort(400, 'Debés enviar la cotización de la precancelación.')
+    with payment_sync.exclusion_credito(credito_id) as libre:
+        if not libre:
+            abort(409, 'La sincronización de este crédito sigue en curso.')
+        cobro, credito, diarios, creada = guardar_precancelacion(
+            usuario, credito_id, solicitud_id, nota, medios, cotizacion_solicitada,
+        )
+    if creada and diarios is not None:
+        payment_sync.sincronizar_credito(credito, automatico=True)
+    return {'cobro': cobro_dict(cobro)}, 201 if creada else 200
+
+
+def guardar_precancelacion(usuario, credito_id, solicitud_id, nota, medios, cotizacion_solicitada):
     credito = credito_visible(usuario, credito_id, bloquear=True)
     existente = db.session.scalar(select(Cobro).filter_by(credito_id=credito.id, solicitud_id=solicitud_id))
     if existente:
@@ -573,8 +648,9 @@ def registrar_precancelacion(credito_id):
                 or [medio_dict(m) for m in existente.medios] != medios
                 or cotizacion_guardada(existente.precancelacion) != cotizacion_solicitada):
             abort(409, 'El identificador ya corresponde a otro cobro. Revisá el historial antes de reintentar.')
-        return {'cobro': cobro_dict(existente)}, 200
+        return existente, credito, None, False
 
+    diarios = payment_sync.validar_destinos(credito, medios)
     instante = datetime.now(timezone.utc)
     cotizacion, actual, destino, plan = cotizar_precancelacion(credito, fecha_operativa(instante))
     if cotizacion != cotizacion_solicitada:
@@ -597,6 +673,7 @@ def registrar_precancelacion(credito_id):
     )
     db.session.add(cobro)
     db.session.flush()
-    resultado = cobro_dict(cobro)
+    guardar_comprobante(cobro, credito, {})
+    payment_sync.encolar(cobro, medios, diarios)
     db.session.commit()
-    return {'cobro': resultado}, 201
+    return cobro, credito, diarios, True

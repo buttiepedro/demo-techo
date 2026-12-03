@@ -14,7 +14,9 @@ from app.finance import plan_frances
 
 class CreditoCobranza(db.Model):
     __tablename__ = 'creditos_cobranza'
-    __table_args__ = (db.CheckConstraint('dia_vencimiento IN (5, 10, 20)'),)
+    __table_args__ = (
+        db.CheckConstraint('dia_vencimiento BETWEEN 1 AND 31', name='ck_creditos_cobranza_dia_vencimiento'),
+    )
 
     id = db.Column(db.Integer, primary_key=True)
     familia = db.Column(db.String(120), nullable=False)
@@ -166,6 +168,14 @@ class Cobro(db.Model):
     imputaciones = db.relationship('ImputacionCobro', order_by='ImputacionCobro.id', cascade='all, delete-orphan')
     imputaciones_punitorio = db.relationship('ImputacionPunitorio', order_by='ImputacionPunitorio.id', cascade='all, delete-orphan')
     precancelacion = db.relationship('Precancelacion', uselist=False)
+    comprobante = db.relationship('ComprobanteCobro', uselist=False, lazy='selectin', cascade='all, delete-orphan')
+
+
+class ComprobanteCobro(db.Model):
+    __tablename__ = 'comprobantes_cobro'
+
+    cobro_id = db.Column(db.ForeignKey('cobros.id'), primary_key=True)
+    datos = db.Column(db.JSON, nullable=False)
 
 
 class MedioCobro(db.Model):
@@ -235,6 +245,13 @@ def fin_de_mes(fecha):
     return fecha.replace(day=monthrange(fecha.year, fecha.month)[1])
 
 
+def fecha_mensual(fecha, meses):
+    mes = fecha.year * 12 + fecha.month - 1 + meses
+    anio, indice_mes = divmod(mes, 12)
+    mes = indice_mes + 1
+    return date(anio, mes, min(fecha.day, monthrange(anio, mes)[1]))
+
+
 @click.command('seed-cobranzas-demo')
 @with_appcontext
 def seed_cobranzas_demo():
@@ -252,7 +269,7 @@ def seed_cobranzas_demo():
     for codigo, familia, email, dia, meses, monto in ejemplos:
         if db.session.scalar(select(CreditoCobranza.id).filter_by(referencia_demo=codigo)) is not None:
             continue
-        responsable = db.session.scalar(select(User).filter_by(email=email, rol='ejecutivo', activo=True))
+        responsable = db.session.scalar(select(User).filter_by(email=email, rol='microcreditos', activo=True))
         if responsable is None:
             raise click.ClickException(f'No se encontró el ejecutivo demo activo: {email}')
         db.session.add(CreditoCobranza(
@@ -274,7 +291,7 @@ def seed_cobranzas_demo():
 @click.option('--capital', required=True, help='Capital financiado en pesos, sin separador de miles.')
 @click.option('--tasa-anual', required=True, help='Tasa efectiva anual en porcentaje; admite hasta 8 decimales.')
 @click.option('--plazo', required=True, type=click.IntRange(1, 360))
-@click.option('--primer-vencimiento', required=True, help='Fecha YYYY-MM-DD; día 5, 10 o 20.')
+@click.option('--primer-vencimiento', required=True, help='Fecha YYYY-MM-DD; admite cualquier día del mes.')
 @with_appcontext
 def crear_credito_prueba(referencia, familia, ejecutivo, capital, tasa_anual, plazo, primer_vencimiento):
     """Crea un crédito sintético con plan francés y aplica los ICC disponibles."""
@@ -290,19 +307,18 @@ def crear_credito_prueba(referencia, familia, ejecutivo, capital, tasa_anual, pl
         capital_centavos = int(Decimal(capital.replace(',', '.')) * 100)
         tasa = Decimal(tasa_anual.replace(',', '.')) / 100
         primera = date.fromisoformat(primer_vencimiento)
-        if primera.isoformat() != primer_vencimiento or primera.day not in (5, 10, 20):
-            raise ValueError('El primer vencimiento debe tener formato YYYY-MM-DD y día 5, 10 o 20.')
+        if primera.isoformat() != primer_vencimiento:
+            raise ValueError('El primer vencimiento debe tener formato YYYY-MM-DD.')
         calculadas = plan_frances(capital_centavos, tasa, plazo)
         # Validar el último mes antes de persistir cualquier dato.
-        ultimo_mes = primera.year * 12 + primera.month - 1 + plazo - 1
-        date(ultimo_mes // 12, ultimo_mes % 12 + 1, primera.day)
+        fecha_mensual(primera, plazo - 1)
     except (ValueError, InvalidOperation) as error:
         raise click.ClickException(str(error)) from error
 
     codigo = f'demo-plan-{referencia}'
     if db.session.scalar(select(CreditoCobranza.id).filter_by(referencia_demo=codigo)) is not None:
         raise click.ClickException('La referencia ya existe. No se modificó el crédito ni su plan.')
-    responsable = db.session.scalar(select(User).filter_by(email=ejecutivo, rol='ejecutivo', activo=True))
+    responsable = db.session.scalar(select(User).filter_by(email=ejecutivo, rol='microcreditos', activo=True))
     if responsable is None:
         raise click.ClickException('No se encontró un ejecutivo activo con ese email.')
 
@@ -317,9 +333,8 @@ def crear_credito_prueba(referencia, familia, ejecutivo, capital, tasa_anual, pl
         creado_at=datetime.now(timezone.utc),
     )
     for numero, calculada in enumerate(calculadas, start=1):
-        mes = primera.year * 12 + primera.month - 1 + numero - 1
         cuota = CuotaCobranza(
-            ref=f'C-{numero}', vencimiento=date(mes // 12, mes % 12 + 1, primera.day),
+            ref=f'C-{numero}', vencimiento=fecha_mensual(primera, numero - 1),
             monto_centavos=calculada.monto_centavos,
         )
         credito.cuotas.append(cuota)

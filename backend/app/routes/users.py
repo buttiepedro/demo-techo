@@ -1,14 +1,14 @@
 import re
 from flask import Blueprint, request, jsonify
 from flask_jwt_extended import jwt_required, get_jwt_identity, get_jwt
-from app.models import db, User, RefreshToken
+from app.models import db, User, RefreshToken, ROLES
 
 users_bp = Blueprint('users', __name__, url_prefix='/api/users')
 EMAIL_REGEX = r'^[\w\.-]+@[\w\.-]+\.\w+$'
 
 def is_admin():
-    claims = get_jwt()
-    return claims.get('rol') == 'admin'
+    user = db.session.get(User, int(get_jwt_identity()))
+    return user is not None and user.activo and user.rol == 'admin'
 
 # ==========================================
 # RUTAS PARA EL PROPIO USUARIO (Cualquier rol)
@@ -72,7 +72,7 @@ def create_user():
     nombre = data.get('nombre', '').strip()
     email = data.get('email', '').strip().lower()
     password = data.get('password', '')
-    rol = data.get('rol', 'ejecutivo').strip().lower()
+    rol = data.get('rol', 'microcreditos').strip().lower()
 
     if not nombre or not email or not password:
         return jsonify({'error': 'Nombre, email y contraseña son obligatorios'}), 400
@@ -83,7 +83,7 @@ def create_user():
     if len(password) < 6:
         return jsonify({'error': 'La contraseña debe tener al menos 6 caracteres'}), 400
 
-    if rol not in ('admin', 'ejecutivo'):
+    if rol not in ROLES:
         return jsonify({'error': 'Rol inválido'}), 400
 
     if User.query.filter_by(email=email).first():
@@ -126,7 +126,9 @@ def update_user_by_admin(user_id):
             return jsonify({'error': 'El email ya está registrado'}), 409
         user.email = email
 
-    if rol and rol in ('admin', 'ejecutivo'):
+    if rol and rol not in ROLES:
+        return jsonify({'error': 'Rol inválido'}), 400
+    if rol:
         user.rol = rol
 
     if password:
@@ -178,7 +180,10 @@ def toggle_user_status(user_id):
 @jwt_required()
 def get_ejecutivos():
     """Listado de ejecutivos activos para asignar a cobranzas."""
-    ejecutivos = User.query.filter_by(activo=True).all()
+    user = db.session.get(User, int(get_jwt_identity()))
+    if not user or not user.activo or user.rol not in ROLES:
+        return jsonify({'error': 'Acceso no autorizado'}), 403
+    ejecutivos = User.query.filter_by(activo=True, rol='microcreditos').all()
     return jsonify({
         'ejecutivos': [{'id': u.id, 'nombre': u.nombre, 'email': u.email, 'rol': u.rol} for u in ejecutivos]
     }), 200

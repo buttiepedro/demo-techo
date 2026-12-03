@@ -19,4 +19,4 @@ COPY . .
 
 EXPOSE 5000
 
-CMD ["python", "run.py"]
+CMD ["sh", "-c", "exec gunicorn --bind \"[::]:${PORT:-5000}\" --workers 1 --threads 4 --timeout 600 run:app"]

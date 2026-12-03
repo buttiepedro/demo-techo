@@ -209,6 +209,8 @@ def fijar_cuotas_disponibles(credito_ids=None, hoy=None):
         base_anterior = None
         for cuota in credito.cuotas:
             componente = cuota.componente
+            if componente is None and cuota.ref.startswith('A-'):
+                continue
             if componente is None:
                 raise ValueError(f'Crédito {credito.id}: falta el componente de la cuota {cuota.ref}.')
             base = componente.capital_centavos + componente.interes_centavos
@@ -258,6 +260,8 @@ def vista_previa(credito, plan):
     faltante = None
     for cuota in credito.cuotas:
         componente = por_cuota.get(cuota.id)
+        if componente is None and cuota.ref.startswith('A-'):
+            continue
         if componente is None:
             break
         if cuota.fijacion_icc is not None or cuota.pagado_centavos > 0:

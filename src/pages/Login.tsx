@@ -1,7 +1,9 @@
 import { useState } from 'react'
 import { useNavigate, useLocation } from 'react-router-dom'
-import { Building2, Lock, Mail, ArrowRight, AlertCircle, Eye, EyeOff } from 'lucide-react'
+import { Building2, Lock, Mail, ArrowRight, Eye, EyeOff } from 'lucide-react'
 import { useAuthStore } from '../store/useAuthStore'
+import { Alert } from '../components/Feedback'
+import { Button } from '../components/ui'
 
 export default function Login() {
   const navigate = useNavigate()
@@ -25,7 +27,7 @@ export default function Login() {
   }
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-slate-100/70 px-4 py-12">
+    <div className="flex min-h-screen items-center justify-center bg-linear-to-br from-brand-50 via-slate-50 to-white px-4 py-12">
       <div className="w-full max-w-md space-y-6">
         {/* Cabecera / Identidad */}
         <div className="text-center">
@@ -41,13 +43,9 @@ export default function Login() {
         </div>
 
         {/* Tarjeta del Formulario */}
-        <div className="rounded-2xl border border-slate-200/80 bg-white p-7 shadow-sm">
-          {error && (
-            <div className="mb-5 flex items-center gap-2.5 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700">
-              <AlertCircle className="h-4 w-4 shrink-0 text-rose-600" />
-              <span>{error}</span>
-            </div>
-          )}
+        <div className="rounded-3xl border border-slate-200/80 bg-white p-7 shadow-xl shadow-brand-900/5 sm:p-8">
+          <h2 className="mb-5 text-lg font-semibold text-slate-900">Bienvenido a TECHO</h2>
+          <Alert message={error ?? ''} />
 
           <form onSubmit={handleSubmit} className="space-y-4">
             <div>
@@ -61,6 +59,7 @@ export default function Login() {
                   type="email"
                   autoComplete="email"
                   required
+                  disabled={loading}
                   placeholder="nombre@techo.org"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
@@ -82,6 +81,7 @@ export default function Login() {
                   type={showPassword ? 'text' : 'password'}
                   autoComplete="current-password"
                   required
+                  disabled={loading}
                   placeholder="••••••••••••"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
@@ -89,18 +89,18 @@ export default function Login() {
                 />
                 <button
                   type="button"
+                  aria-label={showPassword ? 'Ocultar contraseña' : 'Mostrar contraseña'}
                   onClick={() => setShowPassword(!showPassword)}
                   className="absolute right-3 top-3 text-slate-400 hover:text-slate-600 focus:outline-none"
-                  tabIndex={-1}
                 >
                   {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                 </button>
               </div>
             </div>
 
-            <button
+            <Button
               type="submit"
-              disabled={loading}
+              loading={loading}
               className="mt-2 flex w-full items-center justify-center gap-2 rounded-xl bg-brand-900 py-3 text-sm font-semibold text-white shadow-sm transition hover:bg-brand-800 focus:outline-none focus:ring-2 focus:ring-brand-900 focus:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-60"
             >
               {loading ? (
@@ -111,7 +111,7 @@ export default function Login() {
                   <ArrowRight className="h-4 w-4" />
                 </>
               )}
-            </button>
+            </Button>
           </form>
 
           <div className="mt-6 border-t border-slate-100 pt-4 text-center">

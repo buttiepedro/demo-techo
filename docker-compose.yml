@@ -7,13 +7,13 @@ services:
     environment:
       POSTGRES_USER: techo_user
       POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?Configurá POSTGRES_PASSWORD en .env}"
-      POSTGRES_DB: techo_db
+      POSTGRES_DB: ${POSTGRES_DB:-techo_db}
     ports:
       - "5432:5432"
     volumes:
       - postgres-data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U techo_user -d techo_db"]
+      test: ["CMD-SHELL", "pg_isready -U techo_user -d $$POSTGRES_DB"]
       interval: 3s
       timeout: 3s
       retries: 5
@@ -25,14 +25,29 @@ services:
       dockerfile: Dockerfile
     container_name: techo-backend
     restart: unless-stopped
-    environment:
+    environment: &backend-environment
       - PORT=5000
-      - DATABASE_URL=postgresql+psycopg2://techo_user:${POSTGRES_PASSWORD:?Configurá POSTGRES_PASSWORD en .env}@db:5432/techo_db
+      - DATABASE_URL=postgresql+psycopg2://techo_user:${POSTGRES_PASSWORD:?Configurá POSTGRES_PASSWORD en .env}@db:5432/${POSTGRES_DB:-techo_db}
       - SECRET_KEY=${SECRET_KEY:?Configurá SECRET_KEY en .env}
       - JWT_SECRET_KEY=${JWT_SECRET_KEY:?Configurá JWT_SECRET_KEY en .env}
       - SEED_DEMO_USERS=${SEED_DEMO_USERS:-0}
       - INDEC_API_URL=${INDEC_API_URL:-}
       - INDEC_API_KEY=${INDEC_API_KEY:-}
+      - ODOO_URL=${ODOO_URL:-}
+      - ODOO_API_KEY=${ODOO_API_KEY:-}
+      - ODOO_DB=${ODOO_DB:-}
+      - ODOO_CONFIRMACION_HABILITADA=${ODOO_CONFIRMACION_HABILITADA:-0}
+      - ODOO_DIARIO_ANTICIPO_ID=${ODOO_DIARIO_ANTICIPO_ID:-}
+      - ODOO_COBROS_HABILITADOS=${ODOO_COBROS_HABILITADOS:-0}
+      - ODOO_INTERESES_HABILITADOS=${ODOO_INTERESES_HABILITADOS:-0}
+      - ODOO_NOTAS_ICC_HABILITADAS=${ODOO_NOTAS_ICC_HABILITADAS:-0}
+      - ODOO_NOTAS_PUNITORIO_HABILITADAS=${ODOO_NOTAS_PUNITORIO_HABILITADAS:-0}
+      - ODOO_PUNITORIO_SIN_IMPUESTOS_VALIDADO=${ODOO_PUNITORIO_SIN_IMPUESTOS_VALIDADO:-0}
+      - ODOO_PRECANCELACIONES_HABILITADAS=${ODOO_PRECANCELACIONES_HABILITADAS:-0}
+      - ODOO_INTERES_SIN_IMPUESTOS_VALIDADO=${ODOO_INTERES_SIN_IMPUESTOS_VALIDADO:-0}
+      - ODOO_CUENTA_INTERES_ID=${ODOO_CUENTA_INTERES_ID:-}
+      - ODOO_CUENTA_INTERES_DIFERIDO_ID=${ODOO_CUENTA_INTERES_DIFERIDO_ID:-}
+      - ODOO_DIARIO_DEVENGAMIENTO_ID=${ODOO_DIARIO_DEVENGAMIENTO_ID:-}
     ports:
       - "5000:5000"
     depends_on:
@@ -46,6 +61,36 @@ services:
     volumes:
       - ./backend/app:/app/app
 
+  interest-scheduler:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    command: ["flask", "--app", "run:app", "devengar-intereses-odoo", "--continuo"]
+    environment: *backend-environment
+    depends_on:
+      db:
+        condition: service_healthy
+      backend:
+        condition: service_healthy
+    volumes:
+      - ./backend/app:/app/app
+
+  sales-scheduler:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    command: ["flask", "--app", "run:app", "sincronizar-cotizaciones-odoo", "--continuo"]
+    environment: *backend-environment
+    depends_on:
+      db:
+        condition: service_healthy
+      backend:
+        condition: service_healthy
+    volumes:
+      - ./backend/app:/app/app
+
   icc-scheduler:
     build:
       context: ./backend
@@ -53,7 +98,7 @@ services:
     restart: unless-stopped
     command: ["python", "-c", "from app.icc_store import ejecutar_programador; ejecutar_programador()"]
     environment:
-      - DATABASE_URL=postgresql+psycopg2://techo_user:${POSTGRES_PASSWORD:?Configurá POSTGRES_PASSWORD en .env}@db:5432/techo_db
+      - DATABASE_URL=postgresql+psycopg2://techo_user:${POSTGRES_PASSWORD:?Configurá POSTGRES_PASSWORD en .env}@db:5432/${POSTGRES_DB:-techo_db}
       - SECRET_KEY=${SECRET_KEY:?Configurá SECRET_KEY en .env}
       - JWT_SECRET_KEY=${JWT_SECRET_KEY:?Configurá JWT_SECRET_KEY en .env}
       - INDEC_API_URL=${INDEC_API_URL:-}

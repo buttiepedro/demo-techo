@@ -13,7 +13,7 @@ from sqlalchemy import create_engine, select, text
 from sqlalchemy.engine import make_url
 
 from app import create_app, init_db_with_retries
-from app.collections import CuotaCobranza
+from app.collections import Cobro, ComprobanteCobro, CreditoCobranza, CuotaCobranza
 from app.models import User, db
 
 
@@ -93,6 +93,136 @@ class CobranzasTest(unittest.TestCase):
             db.session.commit()
             return credito.id
 
+    def datos_comprobante(self, cobro):
+        with self.app.app_context():
+            return db.session.get(ComprobanteCobro, cobro['id']).datos
+
+    def test_comprobante_pdf_conserva_saldos_y_respeta_cartera(self):
+        credito = self.primer_credito(self.rodrigo)
+        with self.app.app_context():
+            db.session.get(CreditoCobranza, credito['id']).familia = 'Familia Núñez & <Hijos>'
+            db.session.commit()
+        datos = self.cobro(1_234_567)
+        registrado = self.enviar(credito['id'], self.rodrigo, datos)
+        self.assertEqual(registrado.status_code, 201, registrado.json)
+        cobro = registrado.json['cobro']
+        snapshot = self.datos_comprobante(cobro)
+        self.assertEqual(snapshot['familia'], 'Familia Núñez & <Hijos>')
+        self.assertEqual(snapshot['totalConceptosCentavos'], 5_000_000)
+        self.assertEqual(snapshot['recibidoCentavos'], 1_234_567)
+        self.assertEqual(snapshot['pagadoAcumuladoCentavos'], 1_234_567)
+        self.assertEqual(snapshot['adeudadoCentavos'], 3_765_433)
+        self.assertEqual(snapshot['conceptos'][0]['concepto'], 'Cuota 1')
+        ruta = f'/api/cobranzas/{credito["id"]}/cobros/{cobro["id"]}/comprobante'
+        with patch('requests.sessions.Session.request', side_effect=AssertionError('No consultar Odoo')):
+            pdf = self.client.get(ruta, headers=self.rodrigo)
+            self.assertEqual(pdf.status_code, 200)
+            self.assertEqual(pdf.mimetype, 'application/pdf')
+            self.assertTrue(pdf.data.startswith(b'%PDF-'))
+            self.assertTrue(pdf.data.rstrip().endswith(b'%%EOF'))
+            self.assertIn(cobro['comprobante']['numero'], pdf.headers['Content-Disposition'])
+            self.assertIn('no-store', pdf.headers['Cache-Control'])
+            self.assertEqual(self.client.get(ruta, headers=self.admin).data, pdf.data)
+            self.assertEqual(self.client.get(ruta).status_code, 401)
+            self.assertEqual(self.client.get(ruta, headers=self.julieta).status_code, 404)
+            otro = self.primer_credito(self.julieta)
+            cruzada = f'/api/cobranzas/{otro["id"]}/cobros/{cobro["id"]}/comprobante'
+            self.assertEqual(self.client.get(cruzada, headers=self.admin).status_code, 404)
+
+        self.assertEqual(self.enviar(credito['id'], self.rodrigo, self.cobro(100)).status_code, 201)
+        with self.app.app_context():
+            db.session.get(CreditoCobranza, credito['id']).familia = 'Nombre actualizado'
+            cuota = db.session.scalar(select(CuotaCobranza).filter_by(credito_id=credito['id'], ref='C-1'))
+            cuota.monto_centavos += 200_000
+            db.session.commit()
+        self.assertEqual(self.datos_comprobante(cobro), snapshot)
+        self.assertEqual(self.client.get(ruta, headers=self.rodrigo).data, pdf.data)
+        repetido = self.enviar(credito['id'], self.rodrigo, datos)
+        self.assertEqual(repetido.status_code, 200, repetido.json)
+        self.assertEqual(repetido.json['cobro']['comprobante'], cobro['comprobante'])
+
+        with self.app.app_context():
+            usuario = db.session.scalar(select(User).filter_by(email='rodri@techo.org'))
+            usuario.rol = 'ventas'
+            db.session.commit()
+        self.assertEqual(self.client.get(ruta, headers=self.rodrigo).status_code, 403)
+        with self.app.app_context():
+            usuario = db.session.scalar(select(User).filter_by(email='rodri@techo.org'))
+            usuario.rol, usuario.activo = 'microcreditos', False
+            db.session.commit()
+        self.assertEqual(self.client.get(ruta, headers=self.rodrigo).status_code, 403)
+
+    def test_comprobante_generacion_diferida_no_duplica_pago_y_no_inventa_historicos(self):
+        credito = self.primer_credito(self.rodrigo)
+        datos = self.cobro(1_000)
+        with patch('app.routes.collections.renderizar_pdf', side_effect=RuntimeError('PDF interrumpido')) as generar:
+            res = self.enviar(credito['id'], self.rodrigo, datos)
+            self.assertEqual(res.status_code, 201, res.json)
+            generar.assert_not_called()
+            cobro = res.json['cobro']
+            ruta = f'/api/cobranzas/{credito["id"]}/cobros/{cobro["id"]}/comprobante'
+            with self.assertRaisesRegex(RuntimeError, 'PDF interrumpido'):
+                self.client.get(ruta, headers=self.rodrigo)
+            repetido = self.enviar(credito['id'], self.rodrigo, datos)
+            self.assertEqual(repetido.status_code, 200, repetido.json)
+            self.assertEqual(repetido.json, res.json)
+        self.assertEqual(self.client.get(ruta, headers=self.rodrigo).status_code, 200)
+        with self.app.app_context():
+            self.assertEqual(db.session.query(Cobro).count(), 1)
+            self.assertEqual(db.session.query(ComprobanteCobro).count(), 1)
+            db.session.delete(db.session.get(ComprobanteCobro, cobro['id']))
+            db.session.commit()
+        historial = self.client.get(f'/api/cobranzas/{credito["id"]}/cobros', headers=self.rodrigo)
+        self.assertIsNone(historial.json['cobros'][0]['comprobante'])
+        self.assertEqual(self.client.get(ruta, headers=self.rodrigo).status_code, 404)
+
+    def test_comprobante_con_proyecto_texto_largo_y_varias_paginas(self):
+        from app.receipts import renderizar_pdf
+        from app.sales import ConfirmacionVenta, Cotizacion
+
+        credito = self.primer_credito(self.rodrigo)
+        vivienda = 'Vivienda Núñez & <Modelo 60 m²> ' * 8
+        with self.app.app_context():
+            cotizacion = Cotizacion(
+                solicitud_id=str(uuid4()), autor_id=credito['ejecutivo']['id'],
+                responsable_id=credito['ejecutivo']['id'], datos={'vivienda': vivienda},
+            )
+            db.session.add(ConfirmacionVenta(
+                cotizacion=cotizacion, autor_id=credito['ejecutivo']['id'],
+                credito_id=credito['id'], resumen={},
+            ))
+            db.session.commit()
+        with patch('app.payment_sync.validar_destinos', return_value=None):
+            res = self.enviar(credito['id'], self.rodrigo, self.cobro(1_000))
+        self.assertEqual(res.status_code, 201, res.json)
+        snapshot = self.datos_comprobante(res.json['cobro'])
+        self.assertEqual(snapshot['proyecto'], vivienda)
+        pdf = renderizar_pdf({**snapshot, 'conceptos': snapshot['conceptos'] * 80})
+        self.assertTrue(pdf.startswith(b'%PDF-'))
+        self.assertGreater(pdf.count(b'/Type /Page\n'), 1)
+
+    def test_precancelacion_admite_anticipo_pagado_en_mes_de_primera_cuota(self):
+        credito_id = self.plan_para_precancelar()
+        ruta = f'/api/cobranzas/{credito_id}'
+        with patch('app.routes.collections.fecha_operativa', return_value=date(2026, 3, 5)):
+            self.assertEqual(self.enviar(credito_id, self.rodrigo, self.cobro(25_000_000)).status_code, 201)
+            with self.app.app_context():
+                db.session.add(CuotaCobranza(
+                    credito_id=credito_id, ref='A-1', vencimiento=date(2026, 3, 1),
+                    monto_centavos=100, pagado_centavos=100,
+                ))
+                db.session.commit()
+            res = self.client.get(f'{ruta}/precancelacion', headers=self.rodrigo)
+            self.assertEqual(res.status_code, 200, res.json)
+            self.assertEqual(res.json['cotizacion']['cuotaActualRef'], 'C-1')
+            with self.app.app_context():
+                anticipo = db.session.scalar(select(CuotaCobranza).filter_by(credito_id=credito_id, ref='A-1'))
+                anticipo.pagado_centavos = 0
+                db.session.commit()
+            res = self.client.get(f'{ruta}/precancelacion', headers=self.rodrigo)
+            self.assertEqual(res.status_code, 409, res.json)
+            self.assertIn('pagar la cuota del mes', res.json['error'])
+
     def test_precancelacion_ejemplo_idempotencia_y_dos_operaciones(self):
         credito_id = self.plan_para_precancelar()
         ruta = f'/api/cobranzas/{credito_id}'
@@ -114,6 +244,11 @@ class CobranzasTest(unittest.TestCase):
             self.assertEqual(registrado.status_code, 201, registrado.json)
             self.assertEqual(registrado.json['cobro']['precancelacion'], cotizacion)
             self.assertEqual(registrado.json['cobro']['imputaciones'], [{'cuotaRef': 'C-12', 'montoCentavos': 22_908_503}])
+            recibo = self.datos_comprobante(registrado.json['cobro'])
+            self.assertEqual(recibo['conceptos'][0]['concepto'], 'Precancelación de cuota 12')
+            self.assertEqual(recibo['totalConceptosCentavos'], 22_908_503)
+            self.assertEqual(recibo['recibidoCentavos'], 22_908_503)
+            self.assertEqual(recibo['adeudadoCentavos'], 0)
             repetido = self.client.post(f'{ruta}/precancelacion', headers=self.rodrigo, json=datos)
             self.assertEqual(repetido.status_code, 200, repetido.json)
             self.assertEqual(repetido.json, registrado.json)
@@ -276,7 +411,7 @@ class CobranzasTest(unittest.TestCase):
         ]
         for opcion, valor in (
             ('--capital', '1.000.000'), ('--capital', '0'), ('--tasa-anual', '101'),
-            ('--primer-vencimiento', '2026-02-30'), ('--primer-vencimiento', '2026-12-15'),
+            ('--primer-vencimiento', '2026-02-30'), ('--primer-vencimiento', '2026-12-5'),
             ('--ejecutivo', 'admin@techo.org'), ('--familia', '   '),
         ):
             with self.subTest(opcion=opcion, valor=valor):
@@ -493,6 +628,58 @@ class CobranzasTest(unittest.TestCase):
         self.assertEqual(detalle_actual['cuotas'][0]['saldoCentavos'], detalle_inicial['cuotas'][0]['saldoCentavos'])
         self.assertEqual(detalle_actual['cuotas'][0]['punitorios']['saldoCentavos'], 0)
 
+    def test_anticipo_no_admite_punitorios_aun_con_activacion_anterior(self):
+        from app.collections import ActivacionPunitorio, CreditoCobranza, DecisionPunitorio
+        from app.models import TasaPunitorio
+        from app.punitorios import calcular_punitorios
+
+        credito = self.primer_credito(self.rodrigo)
+        ruta = f'/api/cobranzas/{credito["id"]}'
+        with self.app.app_context():
+            cuota = db.session.scalar(select(CuotaCobranza).filter_by(credito_id=credito['id'], ref='C-1'))
+            cuota.ref = 'A-1'
+            cuota.vencimiento = date(2026, 1, 10)
+            cuota.monto_centavos = 100_000
+            db.session.commit()
+        tasa = self.client.post('/api/icc/tasas-punitorio', headers=self.admin, json={
+            'tasaAnualPct': '36', 'vigenciaDesde': '2026-01-01',
+        })
+        self.assertEqual(tasa.status_code, 201, tasa.json)
+        with patch('app.routes.collections.fecha_operativa', return_value=date(2026, 1, 13)):
+            respuesta = self.client.post(f'{ruta}/cuotas/A-1/punitorios', headers=self.rodrigo, json={
+                'habilitado': True, 'estadoAnterior': False, 'detalle': 'Intento sobre anticipo',
+            })
+        self.assertEqual(respuesta.status_code, 409, respuesta.json)
+        self.assertIn('anticipo', respuesta.json['error'])
+        with self.app.app_context():
+            self.assertEqual(db.session.query(DecisionPunitorio).count(), 0)
+            cuota = db.session.scalar(select(CuotaCobranza).filter_by(credito_id=credito['id'], ref='A-1'))
+            anterior = DecisionPunitorio(
+                cuota_id=cuota.id, habilitado=True, detalle='Registro anterior',
+                autor_id=credito['ejecutivo']['id'], autor_nombre=credito['ejecutivo']['nombre'],
+                creado_at=datetime(2026, 1, 11, 12, tzinfo=timezone.utc),
+            )
+            db.session.add(anterior)
+            db.session.flush()
+            db.session.add(ActivacionPunitorio(
+                decision_id=anterior.id, tasa_id=db.session.scalar(select(TasaPunitorio.id)),
+                tasa_anual_pct=36,
+            ))
+            db.session.commit()
+            calculados = calcular_punitorios(db.session.get(CreditoCobranza, credito['id']), date(2026, 1, 13))
+            self.assertNotIn(cuota.id, calculados)
+        with patch('app.routes.collections.fecha_operativa', return_value=date(2026, 1, 13)):
+            detalle = self.client.get(ruta, headers=self.rodrigo).json
+            anticipo = next(c for c in detalle['cuotas'] if c['ref'] == 'A-1')
+            self.assertIsNone(anticipo['punitorios'])
+            cobro = self.enviar(credito['id'], self.rodrigo, self.cobro(1_000))
+        self.assertEqual(cobro.status_code, 201, cobro.json)
+        self.assertEqual(cobro.json['cobro']['imputacionesPunitorio'], [])
+        self.assertEqual(cobro.json['cobro']['imputaciones'], [{'cuotaRef': 'A-1', 'montoCentavos': 1_000}])
+        recibo = self.datos_comprobante(cobro.json['cobro'])
+        self.assertEqual(recibo['conceptos'][0]['concepto'], 'Anticipo 1')
+        self.assertEqual(recibo['adeudadoCentavos'], 99_000)
+
     def test_punitorios_pagos_parciales_desactivacion_y_reactivacion(self):
         credito = self.primer_credito(self.rodrigo)
         ruta = f'/api/cobranzas/{credito["id"]}'
@@ -530,6 +717,13 @@ class CobranzasTest(unittest.TestCase):
             self.assertEqual(pago.status_code, 201, pago.json)
             self.assertEqual(pago.json['cobro']['imputacionesPunitorio'], [{'cuotaRef': 'C-1', 'montoCentavos': 275}])
             self.assertEqual(pago.json['cobro']['imputaciones'], [{'cuotaRef': 'C-1', 'montoCentavos': 14_725}])
+            recibo = self.datos_comprobante(pago.json['cobro'])
+            self.assertEqual(recibo['recibidoCentavos'], 15_000)
+            self.assertEqual(recibo['adeudadoCentavos'], 85_275)
+            self.assertEqual(
+                [(c['concepto'], c['totalCentavos'], c['recibidoCentavos'], c['saldoCentavos']) for c in recibo['conceptos']],
+                [('Cuota 1', 100_000, 14_725, 85_275), ('Punitorios · cuota 1', 275, 275, 0)],
+            )
 
             hoy(15)
             cuota = self.client.get(ruta, headers=self.rodrigo).json['cuotas'][0]
@@ -678,6 +872,14 @@ class CobranzasTest(unittest.TestCase):
             {'cuotaRef': 'C-2', 'montoCentavos': 5_000_000},
         ])
         self.assertEqual(completo['saldoFavorCentavos'], 500_000)
+        recibo = self.datos_comprobante(completo)
+        self.assertEqual([c['ref'] for c in recibo['conceptos']], ['C-1', 'C-2'])
+        self.assertEqual(recibo['totalConceptosCentavos'], 10_000_000)
+        self.assertEqual(recibo['pagadoAcumuladoCentavos'], 10_000_000)
+        self.assertEqual(recibo['recibidoCentavos'], 8_500_000)
+        self.assertEqual(recibo['aplicadoCentavos'], 8_000_000)
+        self.assertEqual(recibo['saldoFavorCentavos'], 500_000)
+        self.assertEqual(recibo['adeudadoCentavos'], 0)
         self.assertIsNone(self.primer_credito(self.julieta)['pendiente'])
         with self.app.app_context():
             futura = db.session.scalar(select(CuotaCobranza).filter_by(credito_id=credito['id'], ref='C-3'))
@@ -685,6 +887,14 @@ class CobranzasTest(unittest.TestCase):
         historial = self.app.test_client().get(ruta, headers=self.julieta).json['cobros']
         self.assertEqual(historial, [completo, parcial])
         self.assertEqual(historial[1]['medios'], datos['medios'])
+        a_cuenta = self.enviar(credito['id'], self.julieta, self.cobro(500)).json['cobro']
+        recibo = self.datos_comprobante(a_cuenta)
+        self.assertEqual(recibo['conceptos'], [])
+        self.assertEqual(recibo['recibidoCentavos'], recibo['saldoFavorCentavos'])
+        pdf = self.client.get(
+            f'/api/cobranzas/{credito["id"]}/cobros/{a_cuenta["id"]}/comprobante', headers=self.julieta,
+        )
+        self.assertEqual(pdf.status_code, 200)
 
     def test_cartera_autorizada_e_importes_y_enlaces_invalidos(self):
         propio = self.primer_credito(self.rodrigo)

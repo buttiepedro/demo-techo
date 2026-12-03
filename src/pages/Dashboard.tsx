@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
+import { Select } from '../components/Select'
 import {
   BarChart,
   Bar,
@@ -25,6 +26,8 @@ import {
 } from 'lucide-react'
 import { HistorialCobros, ModalCobro } from '../components/Cobranza'
 import { PageHeader } from '../components/Layout'
+import { Alert, LoadingState } from '../components/Feedback'
+import { InfoHelp } from '../components/InfoHelp'
 import { Badge, Button, Card, CardHeader, Stat } from '../components/ui'
 import { useAuthStore } from '../store/useAuthStore'
 import { fmtDate, fmtMoneyShort, fmtPct, fmtPeriodo } from '../lib/format'
@@ -51,6 +54,7 @@ export default function Dashboard() {
   const [filtroVencimiento, setFiltroVencimiento] = useState('todos')
   const [filtroEjecutivo, setFiltroEjecutivo] = useState('todos')
   const [cobroExitoso, setCobroExitoso] = useState<string | null>(null)
+  const [advertenciaOdoo, setAdvertenciaOdoo] = useState(false)
   const [modalCobro, setModalCobro] = useState<CreditoCobranza | null>(null)
   const [historialId, setHistorialId] = useState<number | null>(null)
   const [historial, setHistorial] = useState<{ id: number; revision: number; cobros: CobroRegistrado[] } | null>(null)
@@ -86,10 +90,13 @@ export default function Dashboard() {
 
   const cuotasFiltradas = (cartera?.creditos ?? []).flatMap((credito) =>
     credito.pendiente &&
-    (filtroVencimiento === 'todos' || String(credito.diaVencimiento) === filtroVencimiento) &&
+    (filtroVencimiento === 'todos' || String(Number(credito.pendiente.vencimiento.slice(-2))) === filtroVencimiento) &&
     (!esAdmin || filtroEjecutivo === 'todos' || String(credito.ejecutivo.id) === filtroEjecutivo)
       ? [{ credito, cuota: credito.pendiente }] : [],
   )
+  const diasVencimiento = [...new Set((cartera?.creditos ?? []).flatMap((credito) =>
+    credito.pendiente ? [String(Number(credito.pendiente.vencimiento.slice(-2)))] : [],
+  ))].sort((a, b) => Number(a) - Number(b))
   const ejecutivosDisponibles = new Map(cartera?.creditos.map(({ ejecutivo }) => [ejecutivo.id, ejecutivo.nombre]))
 
   const abrirModalCobro = (item: CreditoCobranza) => {
@@ -117,12 +124,7 @@ export default function Dashboard() {
         subtitle="Seguimiento de cuotas por cobrar en el mes, alertas operativas y estado de cartera TECHO."
       />
 
-      {cobroExitoso && (
-        <div className="mb-5 flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3.5 text-sm font-medium text-emerald-800 shadow-sm animate-in fade-in">
-          <CheckCircle2 className="h-5 w-5 shrink-0 text-emerald-600" />
-          <span>{cobroExitoso}</span>
-        </div>
-      )}
+      <Alert message={cobroExitoso ?? ''} tone={advertenciaOdoo ? 'warning' : 'success'} />
 
       {cartera && (
       <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
@@ -136,11 +138,12 @@ export default function Dashboard() {
         <Stat
           label="Saldo de cartera"
           value={importeCorto(creditos.reduce((saldo, c) => saldo + c.saldoTotalCentavos, 0))}
-          hint="Incluye importes base de cuotas futuras aún sin ICC"
+          info="Suma de los saldos pendientes. Incluye importes base de cuotas futuras aún sin ICC."
           icon={<Wallet className="h-4 w-4" />}
         />
         <Stat
           label={`Cobrabilidad ${fmtPeriodo(cartera.periodo).split(' ')[0]}`}
+          info="Importe cobrado del período dividido por el importe esperado del mismo período, multiplicado por 100. Si no hay importe esperado, no se calcula un porcentaje."
           value={cobrabilidad === null ? '—' : fmtPct(cobrabilidad, 0)}
           hint={actual?.esperadoCentavos ? `${importeCorto(actual.cobradoCentavos)} de ${importeCorto(actual.esperadoCentavos)}` : 'Sin cuotas del mes'}
           icon={<TrendingUp className="h-4 w-4" />}
@@ -166,25 +169,23 @@ export default function Dashboard() {
               <h3 className="text-base font-bold text-slate-900">
                 Cuotas por Cobrar{cartera ? ` · Período ${fmtPeriodo(cartera.periodo)}` : ''}
               </h3>
+              <InfoHelp title="Cómo se ordenan las cuotas por cobrar">Se muestra la cuota impaga más antigua por crédito. Un pago parcial actualiza su saldo sin quitarla de la lista.</InfoHelp>
               {!esAdmin && (
                 <span className="rounded-full bg-brand-50 px-2.5 py-0.5 text-xs font-semibold text-brand-800 ring-1 ring-inset ring-brand-300">
                   Mi Cartera ({user?.nombre})
                 </span>
               )}
             </div>
-            <p className="mt-0.5 text-xs text-slate-500">
-              Se muestra la cuota impaga más antigua por crédito. Un pago parcial actualiza su saldo sin quitarla de la lista.
-            </p>
           </div>
 
           {/* Filtros dinámicos */}
           <div className="flex flex-wrap items-center gap-3">
-            {/* Filtro Vencimiento 5 / 10 / 20 */}
+            {/* Filtrar por el día real de vencimiento de la cuota pendiente */}
             <div className="flex items-center gap-1.5 text-xs">
               <Calendar className="h-3.5 w-3.5 text-slate-400" />
               <span className="font-semibold text-slate-600">Vencimiento:</span>
               <div className="flex rounded-lg border border-slate-200 bg-slate-50 p-0.5">
-                {['todos', '5', '10', '20'].map((dia) => (
+                {['todos', ...diasVencimiento].map((dia) => (
                   <button
                     key={dia}
                     onClick={() => setFiltroVencimiento(dia)}
@@ -205,7 +206,7 @@ export default function Dashboard() {
               <div className="flex items-center gap-1.5 text-xs">
                 <UserCheck className="h-3.5 w-3.5 text-slate-400" />
                 <span className="font-semibold text-slate-600">Ejecutivo:</span>
-                <select
+                <Select aria-label="Ejecutivo"
                   value={filtroEjecutivo}
                   onChange={(e) => setFiltroEjecutivo(e.target.value)}
                   className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-800 focus:border-brand-600 focus:outline-none"
@@ -216,7 +217,7 @@ export default function Dashboard() {
                       {nombre}
                     </option>
                   ))}
-                </select>
+                </Select>
               </div>
             )}
           </div>
@@ -225,12 +226,11 @@ export default function Dashboard() {
         {/* Tabla sábana */}
         <div className="overflow-x-auto">
           {errorCartera ? (
-            <div className="p-5 text-sm text-rose-700" role="alert">
-              {errorCartera}{' '}
+            <Alert message={errorCartera} className="m-5">
               <button type="button" className="underline" onClick={() => setRevision((n) => n + 1)}>Volver a cargar</button>
-            </div>
+            </Alert>
           ) : !cartera ? (
-            <p className="p-5 text-sm text-slate-600" role="status">Cargando cartera…</p>
+            <LoadingState text="Cargando cartera…" />
           ) : cuotasFiltradas.length === 0 ? (
             <div className="py-12 text-center">
               <CheckCircle2 className="mx-auto h-8 w-8 text-emerald-500" />
@@ -271,7 +271,7 @@ export default function Dashboard() {
                     </td>
 
                     <td className="px-4 py-3.5 text-xs">
-                      <div className="font-semibold text-slate-800">Día {c.diaVencimiento} de cada mes</div>
+                      <div className="font-semibold text-slate-800">Vencimiento del plan</div>
                       <div className="text-slate-500">Vence: {fmtDate(cuota.vencimiento)}</div>
                     </td>
 
@@ -343,7 +343,7 @@ export default function Dashboard() {
           <div className="mt-3 flex flex-wrap items-end gap-3">
             <label className="text-sm text-slate-700">
               Crédito
-              <select
+              <Select aria-label="Crédito"
                 className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
                 value={historialId ?? ''}
                 onChange={(e) => {
@@ -354,7 +354,7 @@ export default function Dashboard() {
               >
                 <option value="">Seleccioná un crédito</option>
                 {cartera.creditos.map((c) => <option key={c.id} value={c.id}>{c.familia} · #{c.id}</option>)}
-              </select>
+              </Select>
             </label>
             {creditoHistorial && (
               <>
@@ -366,14 +366,13 @@ export default function Dashboard() {
             )}
           </div>
           {creditoHistorial && (errorHistorial ? (
-            <p className="mt-3 text-sm text-rose-700" role="alert">
-              {errorHistorial}{' '}
+            <Alert message={errorHistorial}>
               <button type="button" className="underline" onClick={() => setRevision((n) => n + 1)}>Reintentar</button>
-            </p>
+            </Alert>
           ) : historial?.id !== creditoHistorial.id || historial.revision !== revision ? (
-            <p className="mt-3 text-sm text-slate-600" role="status">Cargando historial…</p>
+            <LoadingState text="Cargando historial…" />
           ) : (
-            <HistorialCobros cobros={historial.cobros} />
+            <HistorialCobros creditoId={creditoHistorial.id} cobros={historial.cobros} />
           ))}
         </Card>
       )}
@@ -384,6 +383,7 @@ export default function Dashboard() {
           onClose={() => setModalCobro(null)}
           onCobroRegistrado={(cobro) => {
             setCobroExitoso(mensajeCobroRegistrado(cobro, modalCobro.familia))
+            setAdvertenciaOdoo(!!cobro.odoo && cobro.odoo.estado !== 'sincronizado')
             setHistorialId(modalCobro.id)
             setModalCobro(null)
             setCartera(null)

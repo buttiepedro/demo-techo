@@ -50,7 +50,7 @@ export interface Credito {
   adelantoCuotas: number    // 1..6
   plazoCuotas: number       // 1..24
   tasaAnual: number         // 0.10
-  diaVencimiento: 5 | 10 | 20 // Vencimiento fijo pactado con la familia
+  diaVencimiento: number // Día del vencimiento de las cuotas financiadas
   ejecutivoAsignado: string  // 'Rodrigo (Ejecutivo)' | 'Julieta (Ejecutiva)'
   vencimientoAdelanto: string       // ISO de la 1ª cuota del adelanto
   vencimientoPrimeraCuota: string   // ISO de la 1ª cuota del crédito

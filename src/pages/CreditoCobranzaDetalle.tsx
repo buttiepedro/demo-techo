@@ -7,10 +7,12 @@ import { PageHeader } from '../components/Layout'
 import { SeguimientoMora } from '../components/SeguimientoMora'
 import { Badge, Button, Card, CardHeader } from '../components/ui'
 import {
-  etiquetaCuota, fmtCentavos, mensajeCobroRegistrado, mensajeError, obtenerDetalleCredito,
+  etiquetaCuota, fmtCentavos, mensajeCobroRegistrado, mensajeError, obtenerDetalleCredito, sincronizarCreditoOdoo,
   type CuotaCobranza, type DetalleCreditoCobranza,
 } from '../lib/cobranzas'
 import { fmtDate } from '../lib/format'
+import { Alert, LoadingState } from '../components/Feedback'
+import { InfoHelp } from '../components/InfoHelp'
 
 function EstadoCuota({ cuota }: { cuota: CuotaCobranza }) {
   if (cuota.precancelada) return <Badge tone="bg-emerald-50 text-emerald-700 ring-emerald-200">Precancelada</Badge>
@@ -35,6 +37,9 @@ function Detalle({ id }: { id: number }) {
   const [confirmacion, setConfirmacion] = useState('')
   const [seccion, setSeccion] = useState<'cobros' | 'bitacora' | 'mora'>('cobros')
   const [bitacoraAbierta, setBitacoraAbierta] = useState(false)
+  const [sincronizando, setSincronizando] = useState(false)
+  const [errorOdoo, setErrorOdoo] = useState('')
+  const [advertenciaCobro, setAdvertenciaCobro] = useState(false)
 
   const recargar = () => {
     setDetalle(null)
@@ -54,25 +59,21 @@ function Detalle({ id }: { id: number }) {
 
   return (
     <>
-      {confirmacion && (
-        <p role="status" className="mb-4 rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-800">
-          {confirmacion}
-        </p>
-      )}
+      <Alert message={confirmacion} tone={advertenciaCobro ? 'warning' : 'success'} />
       {error ? (
         <Card className="p-5">
-          <p role="alert" className="mb-3 text-sm text-rose-700">{error}</p>
+          <Alert message={error} />
           <Button size="sm" onClick={recargar}>Volver a cargar</Button>
         </Card>
       ) : !detalle ? (
-        <p role="status" className="text-sm text-slate-600">Cargando ficha de cobranza…</p>
+        <LoadingState text="Cargando ficha de cobranza…" />
       ) : (
         <>
           <PageHeader title={detalle.credito.familia} subtitle={`Ficha de cobranza · Crédito #${detalle.credito.id}`} />
           <Card className="mb-5 flex flex-wrap items-center justify-between gap-4 p-5">
             <div className="text-sm text-slate-700">
               <p>Ejecutivo asignado: <strong>{detalle.credito.ejecutivo.nombre}</strong></p>
-              <p>Vencimiento mensual: día {detalle.credito.diaVencimiento}</p>
+              <p>Cuotas financiadas: día {detalle.credito.diaVencimiento} (en meses cortos, último día)</p>
               {detalle.credito.telefono && <p>Teléfono: {detalle.credito.telefono}</p>}
               {detalle.credito.barrio && <p>Barrio: {detalle.credito.barrio}</p>}
             </div>
@@ -88,6 +89,75 @@ function Detalle({ id }: { id: number }) {
             )}
           </Card>
 
+          {detalle.integracionOdoo && <Card className="mb-5 space-y-2 p-5 text-sm">
+            <div className="flex items-center justify-between gap-3">
+              <h2 className="font-semibold">Sincronización con Odoo</h2>
+              <InfoHelp title="Cómo se contabilizan las operaciones en Odoo">{detalle.integracionOdoo.advertencia}</InfoHelp>
+            </div>
+            <p>{detalle.integracionOdoo.facturaAnticipo
+              ? `Factura del anticipo: ${detalle.integracionOdoo.facturaAnticipo}`
+              : 'Recibos del anticipo: se emite uno por cada pago'}</p>
+            <p>{detalle.integracionOdoo.requiereRevisionContable ? 'Factura del saldo anterior' : 'Factura total'} ({detalle.integracionOdoo.requiereRevisionContable ? 'esquema anterior' : 'capital e intereses diferidos'}): {detalle.integracionOdoo.etapaSaldo === 'completa'
+              ? detalle.integracionOdoo.facturaSaldo
+              : detalle.integracionOdoo.facturaSaldo ? `Borrador / pendiente de publicación · ${detalle.integracionOdoo.facturaSaldo}`
+                : 'Pendiente de cancelar el anticipo para emitir la factura total'}</p>
+            <p className="text-xs">Intereses diferidos y devengamiento: {detalle.integracionOdoo.interesesHabilitados ? 'integración habilitada' : 'emisión bloqueada por configuración'}.</p>
+            <p className="text-xs">Notas ICC: {detalle.integracionOdoo.notasIccHabilitadas ? 'integración habilitada' : 'emisión bloqueada por configuración'}.</p>
+            <p className="text-xs">Notas de punitorios cobrados: {detalle.integracionOdoo.notasPunitorioHabilitadas ? 'integración habilitada' : 'emisión bloqueada por configuración'}.</p>
+            <p className="text-xs">Comprobantes de precancelación: {detalle.integracionOdoo.precancelacionesHabilitadas ? 'integración habilitada' : 'emisión bloqueada por configuración'}.</p>
+            {detalle.integracionOdoo.ajustesPrecancelacion.length > 0 && <ul className="space-y-1 text-xs">
+              {detalle.integracionOdoo.ajustesPrecancelacion.map((ajuste) => <li key={ajuste.cobroId}>
+                Cobro #{ajuste.cobroId} · {etiquetaCuota(ajuste.cuotaRef)} · {ajuste.tipoDocumento === 'asiento' ? 'Compensación ICC / intereses sin cambio de deuda' : ajuste.montoCentavos < 0 ? 'Nota de crédito'
+                  : ajuste.montoCentavos > 0 ? 'Nota de débito' : 'Sin diferencia de deuda'} · {fmtCentavos(Math.abs(ajuste.montoCentavos))} · {ajuste.numero || 'Sin número'} · {ajuste.etapa}
+                {ajuste.repartoVigente
+                  ? <InfoHelp title={`Desglose de precancelación · ${etiquetaCuota(ajuste.cuotaRef)}`}>Intereses futuros bonificados del plan: {fmtCentavos(ajuste.interesBonificadoCentavos)} · ajuste ICC complementario: {fmtCentavos(ajuste.iccComplementarioCentavos)}
+                    {ajuste.redondeoCentavos > 0 && <> (incluye {fmtCentavos(ajuste.redondeoCentavos)} de redondeo)</>}.
+                    {' '}Sin reducción de capital; el interés restante se devenga a sus vencimientos.</InfoHelp>
+                  : <Alert inline message="Reparto contable anterior: requiere regularización. No se modificarán automáticamente sus comprobantes." tone="warning" />}
+                {ajuste.error && <Alert inline message={ajuste.error} />}
+              </li>)}
+            </ul>}
+            {detalle.integracionOdoo.notasPunitorio.length > 0 && <ul className="space-y-1 text-xs">
+              {detalle.integracionOdoo.notasPunitorio.map((nota) => <li key={`${nota.cobroId}-${nota.cuotaRef}`}>
+                Cobro #{nota.cobroId} · {etiquetaCuota(nota.cuotaRef)} · punitorio {fmtCentavos(nota.montoCentavos)} · {nota.numero || 'Sin número'} · {nota.etapa}
+                {nota.error && <Alert inline message={nota.error} />}
+              </li>)}
+            </ul>}
+            {detalle.integracionOdoo.notasIcc.length > 0 && <ul className="space-y-1 text-xs">
+              {detalle.integracionOdoo.notasIcc.map((nota) => <li key={nota.cuotaRef}>
+                {etiquetaCuota(nota.cuotaRef)} · {fmtCentavos(nota.montoCentavos)} · {nota.numero || 'Sin número'} · {nota.etapa}
+                {nota.error && <Alert inline message={nota.error} />}
+              </li>)}
+            </ul>}
+            {detalle.integracionOdoo.requiereRevisionContable && <Alert inline tone="warning" message="Este crédito tiene operaciones del esquema anterior. Requiere revisión contable; no se modifican comprobantes publicados ni se agregan intereses automáticamente." />}
+            {detalle.integracionOdoo.devengamientos.length > 0 && <ul className="space-y-1 text-xs">
+              {detalle.integracionOdoo.devengamientos.map((devengo) => <li key={devengo.cuotaRef}>
+                {etiquetaCuota(devengo.cuotaRef)} · interés {fmtCentavos(devengo.montoCentavos)} · {devengo.etapa === 'completa'
+                  ? `Asiento publicado: ${devengo.numero}`
+                  : `Pendiente · ${devengo.etapa}`}
+                {devengo.error && <Alert inline message={devengo.error} />}
+              </li>)}
+            </ul>}
+            {detalle.integracionOdoo.notasInteres.length > 0 && <ul className="space-y-1 text-xs">
+              {detalle.integracionOdoo.notasInteres.map((nota) => <li key={nota.cuotaRef}>
+                Esquema anterior · {etiquetaCuota(nota.cuotaRef)} · {fmtCentavos(nota.montoCentavos)} · {nota.etapa === 'completa'
+                  ? `Publicada: ${nota.numero}`
+                  : nota.numero ? `${nota.numero} · ${nota.etapa}` : 'Sin emitir; no se enviará como nota de débito'}
+                {nota.error && <Alert inline message={nota.error} />}
+              </li>)}
+            </ul>}
+            {!detalle.integracionOdoo.habilitado && <p className="text-amber-800">Sincronización deshabilitada por configuración.</p>}
+            <Alert inline={!errorOdoo} message={errorOdoo || detalle.integracionOdoo.error || ''} />
+            <Alert inline message={detalle.integracionOdoo.errorDevengamiento ?? ''} />
+            <Alert inline message={detalle.integracionOdoo.errorIcc ?? ''} />
+            <Button size="sm" variant="outline" loading={sincronizando} disabled={!detalle.integracionOdoo.habilitado} onClick={() => {
+              setSincronizando(true)
+              setErrorOdoo('')
+              sincronizarCreditoOdoo(id).catch((causa: unknown) => setErrorOdoo(mensajeError(causa)))
+                .finally(() => { setSincronizando(false); recargar() })
+            }}>{sincronizando ? 'Sincronizando…' : 'Sincronizar / recuperar operaciones'}</Button>
+          </Card>}
+
           <div role="group" aria-label="Secciones de la ficha" className="mb-4 flex flex-wrap gap-2">
             <Button variant={seccion === 'cobros' ? 'primary' : 'outline'} aria-pressed={seccion === 'cobros'}
               onClick={() => setSeccion('cobros')}>Cuotas y cobros</Button>
@@ -100,7 +170,9 @@ function Detalle({ id }: { id: number }) {
           <div hidden={seccion !== 'cobros'}>
           {detalle.planFinanciero && (
             <Card className="mb-5 p-5">
-              <h2 className="mb-2 text-base font-bold text-slate-900">Condiciones del plan financiero</h2>
+              <div className="mb-2 flex items-center gap-1"><h2 className="text-base font-bold text-slate-900">Condiciones del plan financiero</h2>
+                <InfoHelp title="Cómo se calcula y cancela el plan financiero">Plan base francés. Dentro de cada cuota se cancela primero capital y luego interés. Los intereses se facturan como diferidos y se devengan al vencimiento, independientemente del cobro. El capital e interés corresponden al plan original, no al desglose de lo abonado.</InfoHelp>
+              </div>
               <div className="grid gap-2 text-sm text-slate-700 sm:grid-cols-2">
                 <p>Capital financiado: <strong>{fmtCentavos(detalle.planFinanciero.capitalCentavos)}</strong></p>
                 <p>Tasa efectiva anual: <strong>{Number(detalle.planFinanciero.tasaAnualEfectivaPct).toLocaleString('es-AR', { maximumFractionDigits: 8 })} %</strong></p>
@@ -108,10 +180,6 @@ function Detalle({ id }: { id: number }) {
                 <p>Intereses de financiación: <strong>{fmtCentavos(detalle.planFinanciero.interesTotalCentavos)}</strong></p>
                 <p>Total base: <strong>{fmtCentavos(detalle.planFinanciero.totalBaseCentavos)}</strong></p>
               </div>
-              <p className="mt-3 text-xs text-slate-500">
-                Plan base francés de prueba. No incluye punitorios ni genera documentos en Odoo.
-                El capital e interés corresponden al plan original, no al desglose de lo abonado.
-              </p>
             </Card>
           )}
           <Card className="mb-5">
@@ -170,7 +238,7 @@ function Detalle({ id }: { id: number }) {
 
           <Card className="p-5">
             <h2 className="text-base font-bold text-slate-900">Historial de cobros</h2>
-            <HistorialCobros cobros={detalle.cobros} />
+            <HistorialCobros creditoId={detalle.credito.id} cobros={detalle.cobros} />
           </Card>
           </div>
 
@@ -186,6 +254,7 @@ function Detalle({ id }: { id: number }) {
               onClose={() => setMostrarCobro(false)}
               onCobroRegistrado={(cobro) => {
                 setConfirmacion(mensajeCobroRegistrado(cobro, detalle.credito.familia))
+                setAdvertenciaCobro(!!cobro.odoo && cobro.odoo.estado !== 'sincronizado')
                 setMostrarCobro(false)
                 recargar()
               }}
@@ -194,7 +263,8 @@ function Detalle({ id }: { id: number }) {
           {mostrarPrecancelacion && (
             <ModalPrecancelacion credito={detalle.credito} onClose={() => setMostrarPrecancelacion(false)}
               onCobroRegistrado={(cobro) => {
-                setConfirmacion(`Precancelación de ${fmtCentavos(cobro.totalCentavos)} registrada para ${detalle.credito.familia}.`)
+                setConfirmacion(mensajeCobroRegistrado(cobro, detalle.credito.familia))
+                setAdvertenciaCobro(!!cobro.odoo && cobro.odoo.estado !== 'sincronizado')
                 setMostrarPrecancelacion(false)
                 recargar()
               }}
