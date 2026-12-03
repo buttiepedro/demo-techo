@@ -11,8 +11,9 @@ Demo de un sistema de **gestión de microcréditos para vivienda indexados por I
 ## Interfaz y avisos
 
 La interfaz conserva la identidad TECHO y adapta su navegación a escritorio y
-móvil. Las solicitudes muestran progreso; las cargas de secciones y los botones
-de operaciones tienen indicadores propios. Los errores y advertencias importantes
+móvil. Las solicitudes muestran progreso; las pantallas y secciones en carga usan
+la casita animada de TECHO, en tamaño reducido para cargas compactas. Los botones
+de operaciones y las búsquedas conservan indicadores pequeños. Los errores y advertencias importantes
 de una operación se muestran como notificaciones persistentes, con cierre manual; los
 avisos de éxito desaparecen después de seis segundos. Los avisos no se guardan
 entre sesiones. Los resultados transitorios se muestran solo en el toast, sin
@@ -474,7 +475,8 @@ pnpm dev      # http://localhost:5173
 
 Al recargar una ruta protegida con una sesión guardada, la animación de TECHO
 solo se muestra mientras se verifica la sesión. Si la sesión ya está validada,
-la navegación entre rutas no muestra la animación.
+la navegación entre rutas no vuelve a verificarla; cada pantalla muestra la casita
+si necesita cargar sus datos, sin demoras artificiales.
 
 Los selectores usan un desplegable visual compartido en toda la app, también
 en los modales. Permiten elegir con clic, flechas y Enter, buscar por las primeras

@@ -1,8 +1,9 @@
 import { useEffect, type ReactNode } from 'react'
-import { AlertCircle, AlertTriangle, CheckCircle2, Info, Loader2, X } from 'lucide-react'
+import { AlertCircle, AlertTriangle, CheckCircle2, Info, X } from 'lucide-react'
 import { cn } from '../lib/cn'
 import { useUIStore, type Notification, type NotificationTone } from '../store/useUIStore'
 import { useAuthStore } from '../store/useAuthStore'
+import { HouseLoader } from './HouseLoader'
 
 const icons = { error: AlertCircle, warning: AlertTriangle, success: CheckCircle2, info: Info }
 const colors = {
@@ -31,9 +32,8 @@ export function Alert({ message, tone = 'error', inline = false, children, class
 }
 
 export function LoadingState({ text = 'Cargando información…', compact = false }: { text?: string; compact?: boolean }) {
-  return <div role="status" className={cn('flex items-center justify-center gap-3 text-sm text-slate-500', compact ? 'py-3' : 'min-h-36 p-6')}>
-    <Loader2 aria-hidden="true" className="h-5 w-5 shrink-0 animate-spin text-brand-600" />
-    <span>{text}</span>
+  return <div role="status" className={cn('flex items-center justify-center text-center', compact ? 'py-3' : 'min-h-36 p-6')}>
+    <HouseLoader size={compact ? 'sm' : 'lg'} text={text} />
   </div>
 }
 
