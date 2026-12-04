@@ -1,4 +1,4 @@
-import { useEffect } from 'react'
+import { useEffect, useRef } from 'react'
 import { Navigate, useLocation } from 'react-router-dom'
 import { useAuthStore, type Rol } from '../store/useAuthStore'
 import { HouseLoader } from './HouseLoader'
@@ -10,6 +10,7 @@ interface ProtectedRouteProps {
 
 export function ProtectedRoute({ children, allowedRoles }: ProtectedRouteProps) {
   const { token, user, checkAuth } = useAuthStore()
+  const estabaVerificando = useRef(Boolean(token && !user))
   const location = useLocation()
 
   useEffect(() => {
@@ -34,5 +35,5 @@ export function ProtectedRoute({ children, allowedRoles }: ProtectedRouteProps) 
     return <Navigate to={user.rol === 'ventas' ? '/ventas' : '/'} replace />
   }
 
-  return children
+  return estabaVerificando.current ? <div className="content-enter">{children}</div> : children
 }

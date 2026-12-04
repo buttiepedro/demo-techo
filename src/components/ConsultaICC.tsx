@@ -127,10 +127,10 @@ export function ConsultaICC() {
           <Alert inline message={`Última ejecución programada fallida: ${fecha(historial.ultimaProgramada.fecha)} · ${historial.ultimaProgramada.detalle}`} />
         )}
         {historial && (!historial.indices.length ? (
-          <p className="text-sm text-slate-600">No hay índices guardados. Actualizá un año desde INDEC para consultarlos.</p>
+          <p className="content-enter text-sm text-slate-600">No hay índices guardados. Actualizá un año desde INDEC para consultarlos.</p>
         ) : (
           <>
-            <section aria-label="Evolución del ICC">
+            <section aria-label="Evolución del ICC" className="content-enter">
               <h3 className="mt-4 text-base font-semibold text-slate-900">Evolución del ICC</h3>
               <p className="text-xs text-slate-500">Variación mensual (%) · azul: definitivo · naranja punteado: provisorio</p>
               <div className="h-72 py-4">
@@ -168,7 +168,7 @@ export function ConsultaICC() {
                 </ResponsiveContainer>
               </div>
             </section>
-            <div>
+            <div className="content-enter">
               <h3 className="mt-4 text-base font-semibold text-slate-900">Histórico de índices del INDEC</h3>
               <p className="text-xs text-slate-500">{historial.indices.length} períodos guardados</p>
               <ul className="mt-2 grid grid-cols-1 gap-x-8 gap-y-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
@@ -194,7 +194,7 @@ export function ConsultaICC() {
                 ))}
               </ul>
             </div>
-            <details>
+            <details className="content-enter">
               <summary className="cursor-pointer text-sm font-medium text-brand-700">Historial de revisiones ({historial.revisiones.length})</summary>
               <ul className="mt-2 space-y-1 text-xs text-slate-600">
                 {historial.revisiones.map((r, i) => <li key={`${r.periodo}-${r.fecha}-${i}`}>

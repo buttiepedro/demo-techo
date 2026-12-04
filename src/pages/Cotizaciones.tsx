@@ -96,8 +96,8 @@ export default function Cotizaciones() {
         </p>
         <Alert message={error} className="mx-5" />
         {cargando && <LoadingState text="Cargando cotizaciones…" />}
-        {!cargando && !error && !filas.length && <EmptyState title="No hay cotizaciones para este filtro" description="Probá con otra búsqueda o creá una nueva cotización." />}
-        {!cargando && !error && filas.length > 0 && <div className="overflow-x-auto">
+        {!cargando && !error && !filas.length && <div className="content-enter"><EmptyState title="No hay cotizaciones para este filtro" description="Probá con otra búsqueda o creá una nueva cotización." /></div>}
+        {!cargando && !error && filas.length > 0 && <div className="content-enter overflow-x-auto">
           <table className="w-full text-left text-sm">
             <thead className="border-b border-slate-100 text-xs text-slate-500">
               <tr>

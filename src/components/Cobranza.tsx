@@ -466,7 +466,7 @@ export function ModalPrecancelacion({ credito, onClose, onCobroRegistrado }: Mod
         </div>
         {cargando && <LoadingState text="Calculando precancelación…" />}
         {cotizacion && (
-          <form className="mt-4 space-y-4" onSubmit={(event) => { event.preventDefault(); void confirmar() }}>
+          <form className="content-enter mt-4 space-y-4" onSubmit={(event) => { event.preventDefault(); void confirmar() }}>
             <div className="space-y-1 rounded-xl border border-slate-200 bg-slate-50 p-3 text-sm">
               <p>Cuota a cancelar: <strong>{etiquetaCuota(cotizacion.cuotaDestinoRef)}</strong> · vence {fmtDate(cotizacion.vencimientoDestino)}</p>
               <p>Cuota actual: <strong>{etiquetaCuota(cotizacion.cuotaActualRef)} · {fmtCentavos(cotizacion.cuotaActualCentavos)}</strong></p>

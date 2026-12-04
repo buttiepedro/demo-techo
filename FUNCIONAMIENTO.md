@@ -13,7 +13,9 @@ Demo de un sistema de **gestión de microcréditos para vivienda indexados por I
 La interfaz conserva la identidad TECHO y adapta su navegación a escritorio y
 móvil. Las solicitudes muestran progreso; las pantallas y secciones en carga usan
 la casita animada de TECHO, en tamaño reducido para cargas compactas. Los botones
-de operaciones y las búsquedas conservan indicadores pequeños. Los errores y advertencias importantes
+de operaciones y las búsquedas conservan indicadores pequeños. La información
+cargada aparece suavemente, salvo si el dispositivo solicita movimiento reducido.
+Los errores y advertencias importantes
 de una operación se muestran como notificaciones persistentes, con cierre manual; los
 avisos de éxito desaparecen después de seis segundos. Los avisos no se guardan
 entre sesiones. Los resultados transitorios se muestran solo en el toast, sin

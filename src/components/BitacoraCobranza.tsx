@@ -64,7 +64,7 @@ export function BitacoraCobranza({ creditoId }: { creditoId: number }) {
         ) : entradas === null ? (
           <LoadingState text="Cargando bitácora…" />
         ) : (
-          <>
+          <div className="content-enter space-y-4">
             <form className="space-y-3" onSubmit={(evento) => { void guardar(evento) }}>
               <fieldset disabled={guardando} className="space-y-3">
                 <div className="flex flex-wrap gap-3">
@@ -121,7 +121,7 @@ export function BitacoraCobranza({ creditoId }: { creditoId: number }) {
                 </ol>
               )}
             </div>
-          </>
+          </div>
         )}
       </div>
     </Card>

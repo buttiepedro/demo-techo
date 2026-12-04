@@ -98,7 +98,7 @@ export function SeguimientoMora({ creditoId, cuotas, onDecision }: { creditoId: 
         ) : !datos ? (
           <LoadingState text="Cargando seguimiento…" />
         ) : (
-          <>
+          <div className="content-enter space-y-5">
             <p className="text-sm text-slate-700">Estado registrado: <Badge>{estados[datos.estado]}</Badge></p>
             <form className="space-y-3" onSubmit={(evento) => { void guardarEstado(evento) }}>
               <fieldset disabled={guardando} className="space-y-3">
@@ -187,7 +187,7 @@ export function SeguimientoMora({ creditoId, cuotas, onDecision }: { creditoId: 
                   </li>
                 ))}</ol>}
             </div>
-          </>
+          </div>
         )}
       </div>
     </Card>

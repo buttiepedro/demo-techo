@@ -55,9 +55,9 @@ export default function Proyectos() {
       ) : !cartera ? (
         <LoadingState text="Cargando proyectos…" />
       ) : !filtrados.length ? (
-        <EmptyState title={term ? 'No hay proyectos para esta búsqueda' : 'No hay proyectos en tu cartera'} />
+        <div className="content-enter"><EmptyState title={term ? 'No hay proyectos para esta búsqueda' : 'No hay proyectos en tu cartera'} /></div>
       ) : (
-      <div className="grid gap-3 md:grid-cols-2">
+      <div className="content-enter grid gap-3 md:grid-cols-2">
         {filtrados.map((c) => {
           const avance = c.cantidadCuotas ? c.cuotasPagadas / c.cantidadCuotas : 0
           return (

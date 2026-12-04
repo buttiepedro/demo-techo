@@ -215,7 +215,7 @@ export default function Usuarios() {
                 <th className="px-5 py-3.5 text-right">Acciones</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-100">
+            <tbody className={loading ? 'divide-y divide-slate-100' : 'content-enter divide-y divide-slate-100'}>
               {loading ? (
                 <tr>
                   <td colSpan={5} className="py-10 text-center text-slate-400">

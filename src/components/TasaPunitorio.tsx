@@ -84,7 +84,7 @@ export function TasaPunitorio() {
           <Alert message={errorLista} />
           <Button size="sm" variant="outline" onClick={() => setRevision((n) => n + 1)}>Volver a cargar</Button>
         </div>}
-        {historial && !errorLista && <p className="text-sm text-slate-700">
+        {historial && !errorLista && <p className={`${cargando ? '' : 'content-enter'} text-sm text-slate-700`}>
           Tasa vigente hoy: <strong>{historial.vigente
             ? `${porcentaje(historial.vigente.tasaAnualPct)} desde ${fmtDate(historial.vigente.vigenciaDesde)}`
             : 'No hay una tasa vigente registrada.'}</strong>
@@ -106,7 +106,7 @@ export function TasaPunitorio() {
         </form>
         <Alert message={errorGuardar} />
         <Alert message={mensaje} tone="success" />
-        {historial && !errorLista && <section>
+        {historial && !errorLista && <section className={cargando ? '' : 'content-enter'}>
           <h3 className="text-sm font-semibold text-slate-900">Historial de tasas</h3>
           {historial.tasas.length === 0 ? <p className="mt-2 text-sm text-slate-600">Sin tasas registradas.</p> :
             <ol className="mt-2 space-y-2">{historial.tasas.map((item) => (

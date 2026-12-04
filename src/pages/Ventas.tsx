@@ -247,7 +247,7 @@ export default function Ventas() {
             {solicitud.current && <p className="text-xs text-amber-700">La solicitud conserva su identificador y sus datos para evitar duplicados. Si requiere revisión, resolvela desde el listado antes de iniciar otra.</p>}
           </form>
         </Card>
-        <div className="space-y-3">
+        <div className={`${cargando ? '' : 'content-enter'} space-y-3`}>
           <div className="flex items-center justify-between gap-3">
             <h2 className="text-sm font-semibold text-slate-800">Últimas cotizaciones creadas desde la app</h2>
             <Link to="/cotizaciones" className="text-sm font-medium text-brand-700 hover:underline">Ver todas</Link>

@@ -66,7 +66,7 @@ function CambiarResponsable({ creditoId, actual, onActualizado, onCerrar }: {
       ? <Button size="sm" variant="outline" onClick={() => setRevision((n) => n + 1)}>Reintentar carga</Button>
       : responsables.length === 0
         ? <p className="text-sm text-slate-600">No hay otros usuarios activos de Microcréditos.</p>
-        : <label className="block max-w-sm text-sm font-medium text-slate-700">
+        : <label className="content-enter block max-w-sm text-sm font-medium text-slate-700">
           Nuevo responsable de Microcréditos
           <Select aria-label="Nuevo responsable de Microcréditos" required value={seleccionado}
             onChange={(evento) => setSeleccionado(evento.target.value)} disabled={guardando}>
@@ -137,7 +137,7 @@ function Detalle({ id }: { id: number }) {
       ) : !detalle ? (
         <LoadingState text="Cargando ficha de cobranza…" />
       ) : (
-        <>
+        <div className="content-enter">
           <PageHeader title={detalle.credito.familia} subtitle={`Ficha de cobranza · Crédito #${detalle.credito.id}`} />
           <Card className="mb-5 flex flex-wrap items-center justify-between gap-4 p-5">
             <div className="text-sm text-slate-700">
@@ -352,7 +352,7 @@ function Detalle({ id }: { id: number }) {
               }}
             />
           )}
-        </>
+        </div>
       )}
     </>
   )

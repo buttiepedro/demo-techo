@@ -127,7 +127,7 @@ export default function Dashboard() {
       <Alert message={cobroExitoso ?? ''} tone={advertenciaOdoo ? 'warning' : 'success'} />
 
       {cartera && (
-      <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+      <div className="content-enter grid grid-cols-2 gap-4 lg:grid-cols-4">
         <Stat
           label="Créditos en cartera"
           value={creditos.length}
@@ -232,7 +232,7 @@ export default function Dashboard() {
           ) : !cartera ? (
             <LoadingState text="Cargando cartera…" />
           ) : cuotasFiltradas.length === 0 ? (
-            <div className="py-12 text-center">
+            <div className="content-enter py-12 text-center">
               <CheckCircle2 className="mx-auto h-8 w-8 text-emerald-500" />
               <div className="mt-2 text-sm font-semibold text-slate-800">
                 ¡No hay cuotas pendientes para este filtro!
@@ -242,7 +242,7 @@ export default function Dashboard() {
               </div>
             </div>
           ) : (
-            <table className="w-full text-left text-sm">
+            <table className="content-enter w-full text-left text-sm">
               <thead className="border-b border-slate-200 bg-slate-50/70 text-xs font-semibold uppercase tracking-wider text-slate-500">
                 <tr>
                   <th className="px-5 py-3">Familia / Contacto</th>
@@ -372,7 +372,7 @@ export default function Dashboard() {
           ) : historial?.id !== creditoHistorial.id || historial.revision !== revision ? (
             <LoadingState text="Cargando historial…" />
           ) : (
-            <HistorialCobros creditoId={creditoHistorial.id} cobros={historial.cobros} />
+            <div className="content-enter"><HistorialCobros creditoId={creditoHistorial.id} cobros={historial.cobros} /></div>
           ))}
         </Card>
       )}
@@ -394,7 +394,7 @@ export default function Dashboard() {
 
       {/* Gráficos de Gestión Financiera */}
       {cartera && (
-      <div className="mt-6 grid gap-4 lg:grid-cols-3">
+      <div className="content-enter mt-6 grid gap-4 lg:grid-cols-3">
         <Card className="lg:col-span-2">
           <CardHeader
             title="Evolución de Cobrabilidad"
