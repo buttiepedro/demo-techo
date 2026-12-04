@@ -207,6 +207,8 @@ de financiación se agregan en una línea separada contra **Intereses a devengar
 sin impuestos, y los recibos previos se concilian FIFO contra sus vencimientos.
 Si falta validar la configuración de intereses, los recibos se emiten y quedan
 pendientes de aplicación; la factura total se bloquea y el error queda visible.
+Mientras el anticipo sigue pendiente, un recibo publicado genera una confirmación
+de éxito, no una advertencia; los errores reales de sincronización sí se advierten.
 El excedente de un cobro queda como saldo a favor sin aplicar. No se crean ni
 concilian extractos bancarios: la factura puede quedar `in_payment` aun con
 residual cero, hasta que contabilidad realice la conciliación bancaria.

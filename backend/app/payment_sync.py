@@ -292,7 +292,8 @@ def estado_cobro(cobro):
     return {
         'estado': 'pendiente_factura_total' if factura_total_pendiente
         else 'pendiente_comprobantes' if completo and pendientes else 'sincronizado' if completo else 'pendiente',
-        'error': next((e.error for e in envios if e.error), None),
+        'error': next((e.error for e in envios if e.error), None)
+        or (cuenta.error if factura_total_pendiente else None),
         'pendienteComprobantesCentavos': pendientes,
         'pagos': [{'id': e.pago_id, 'etapa': e.etapa, 'diarioId': e.diario_id} for e in envios],
     }

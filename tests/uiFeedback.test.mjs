@@ -34,6 +34,43 @@ test('no duplica el mismo error y permite avisar de nuevo después de cerrarlo',
   assert.notEqual(useUIStore.getState().notifications[1].id, id)
 })
 
+test('confirma anticipos sin advertencia y conserva avisos por fallos reales de Odoo', async () => {
+  const storage = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')
+  Object.defineProperty(globalThis, 'localStorage', {
+    configurable: true, value: { getItem: () => null },
+  })
+  let server
+  try {
+    server = await createServer({ server: { middlewareMode: true, watch: null }, appType: 'custom' })
+    const { cobroRequiereAtencionOdoo, mensajeCobroRegistrado } = await server.ssrLoadModule('/src/lib/cobranzas.ts')
+    const cobro = {
+      totalCentavos: 10000, saldoFavorCentavos: 0,
+      odoo: { estado: 'pendiente_factura_total', error: null },
+    }
+    assert.equal(cobroRequiereAtencionOdoo(cobro), false)
+    const mensaje = mensajeCobroRegistrado(cobro, 'Familia')
+    assert.match(mensaje, /Recibo registrado en Odoo/)
+    assert.doesNotMatch(mensaje, /Atención|No vuelvas|revisá/)
+
+    cobro.odoo.error = 'Facturación bloqueada'
+    assert.equal(cobroRequiereAtencionOdoo(cobro), true)
+    assert.match(mensajeCobroRegistrado(cobro, 'Familia'), /Facturación bloqueada/)
+    for (const estado of ['pendiente', 'pendiente_comprobantes']) {
+      cobro.odoo = { estado, error: null }
+      assert.equal(cobroRequiereAtencionOdoo(cobro), true)
+      assert.match(mensajeCobroRegistrado(cobro, 'Familia'), /No vuelvas a cargarlo/)
+    }
+    cobro.odoo = { estado: 'sincronizado', error: null }
+    assert.equal(cobroRequiereAtencionOdoo(cobro), false)
+    cobro.odoo = null
+    assert.equal(cobroRequiereAtencionOdoo(cobro), false)
+  } finally {
+    await server?.close()
+    if (storage) Object.defineProperty(globalThis, 'localStorage', storage)
+    else delete globalThis.localStorage
+  }
+})
+
 test('no repite los toasts en tarjetas y conserva las acciones y advertencias persistentes', async () => {
   const storage = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')
   Object.defineProperty(globalThis, 'localStorage', {

@@ -284,15 +284,19 @@ export const fmtCentavos = (centavos: number) => formatoARS.format(centavos / 10
 export const mensajeError = (error: unknown) =>
   error instanceof Error ? error.message : 'No se pudo completar la operación.'
 export const etiquetaCuota = (ref: string) => ref.replace(/^A-/, 'Adelanto ').replace(/^C-/, 'Cuota ')
+export const cobroRequiereAtencionOdoo = (cobro: CobroRegistrado) =>
+  !!cobro.odoo && (!!cobro.odoo.error || !['sincronizado', 'pendiente_factura_total'].includes(cobro.odoo.estado))
 export const mensajeCobroRegistrado = (cobro: CobroRegistrado, familia: string) => {
   const excedente = cobro.saldoFavorCentavos
     ? ` ${fmtCentavos(cobro.saldoFavorCentavos)} quedaron como saldo a favor.` : ''
-  const odoo = !cobro.odoo ? '' : cobro.odoo.estado === 'sincronizado'
+  const odoo = !cobro.odoo ? '' : cobro.odoo.error
+    ? ` Atención: el cobro ya está guardado en la app; la sincronización con Odoo requiere revisión: ${cobro.odoo.error}. No vuelvas a cargarlo: revisá la sincronización en la ficha.`
+    : cobro.odoo.estado === 'sincronizado'
     ? ' Pago registrado y aplicado en Odoo según las imputaciones; la conciliación bancaria es posterior.'
-    : ` Atención: el cobro ya está guardado en la app; ${cobro.odoo.estado === 'pendiente_factura_total'
-      ? 'el recibo se registró en Odoo; la aplicación y la factura total se completan al cancelar el anticipo'
-      : cobro.odoo.estado === 'pendiente_comprobantes'
+    : cobro.odoo.estado === 'pendiente_factura_total'
+      ? ' Recibo registrado en Odoo; se aplicará cuando se emita la factura total al cancelar el anticipo.'
+    : ` Atención: el cobro ya está guardado en la app; ${cobro.odoo.estado === 'pendiente_comprobantes'
       ? 'el dinero se registró en Odoo pero requiere comprobantes para terminar de aplicarlo'
-      : `Odoo sigue pendiente${cobro.odoo.error ? `: ${cobro.odoo.error}` : ''}`}. No vuelvas a cargarlo: revisá la sincronización en la ficha.`
+      : 'Odoo sigue pendiente'}. No vuelvas a cargarlo: revisá la sincronización en la ficha.`
   return `Cobro de ${fmtCentavos(cobro.totalCentavos)} registrado para ${familia}.${excedente}${odoo}`
 }

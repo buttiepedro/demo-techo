@@ -7,7 +7,7 @@ import { PageHeader } from '../components/Layout'
 import { SeguimientoMora } from '../components/SeguimientoMora'
 import { Badge, Button, Card, CardHeader } from '../components/ui'
 import {
-  etiquetaCuota, fmtCentavos, mensajeCobroRegistrado, mensajeError, obtenerDetalleCredito, sincronizarCreditoOdoo,
+  cobroRequiereAtencionOdoo, etiquetaCuota, fmtCentavos, mensajeCobroRegistrado, mensajeError, obtenerDetalleCredito, sincronizarCreditoOdoo,
   type CuotaCobranza, type DetalleCreditoCobranza,
 } from '../lib/cobranzas'
 import { fmtDate } from '../lib/format'
@@ -336,7 +336,7 @@ function Detalle({ id }: { id: number }) {
               onClose={() => setMostrarCobro(false)}
               onCobroRegistrado={(cobro) => {
                 setConfirmacion(mensajeCobroRegistrado(cobro, detalle.credito.familia))
-                setAdvertenciaCobro(!!cobro.odoo && cobro.odoo.estado !== 'sincronizado')
+                setAdvertenciaCobro(cobroRequiereAtencionOdoo(cobro))
                 setMostrarCobro(false)
                 recargar()
               }}
@@ -346,7 +346,7 @@ function Detalle({ id }: { id: number }) {
             <ModalPrecancelacion credito={detalle.credito} onClose={() => setMostrarPrecancelacion(false)}
               onCobroRegistrado={(cobro) => {
                 setConfirmacion(mensajeCobroRegistrado(cobro, detalle.credito.familia))
-                setAdvertenciaCobro(!!cobro.odoo && cobro.odoo.estado !== 'sincronizado')
+                setAdvertenciaCobro(cobroRequiereAtencionOdoo(cobro))
                 setMostrarPrecancelacion(false)
                 recargar()
               }}

@@ -32,7 +32,7 @@ import { Badge, Button, Card, CardHeader, Stat } from '../components/ui'
 import { useAuthStore } from '../store/useAuthStore'
 import { fmtDate, fmtMoneyShort, fmtPct, fmtPeriodo } from '../lib/format'
 import {
-  ESTADO_CARTERA_LABEL, etiquetaCuota, fmtCentavos, listarCartera, listarCobros, mensajeCobroRegistrado, mensajeError,
+  ESTADO_CARTERA_LABEL, cobroRequiereAtencionOdoo, etiquetaCuota, fmtCentavos, listarCartera, listarCobros, mensajeCobroRegistrado, mensajeError,
   type CarteraCobranza, type CobroRegistrado, type CreditoCobranza, type EstadoCartera,
 } from '../lib/cobranzas'
 
@@ -383,7 +383,7 @@ export default function Dashboard() {
           onClose={() => setModalCobro(null)}
           onCobroRegistrado={(cobro) => {
             setCobroExitoso(mensajeCobroRegistrado(cobro, modalCobro.familia))
-            setAdvertenciaOdoo(!!cobro.odoo && cobro.odoo.estado !== 'sincronizado')
+            setAdvertenciaOdoo(cobroRequiereAtencionOdoo(cobro))
             setHistorialId(modalCobro.id)
             setModalCobro(null)
             setCartera(null)
