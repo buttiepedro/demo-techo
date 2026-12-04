@@ -15,6 +15,7 @@ import {
   X,
 } from 'lucide-react'
 import { cn } from '../lib/cn'
+import logoTecho from '../img/logo-techo-blanco.png'
 import { useAuthStore, ROL_LABEL } from '../store/useAuthStore'
 import { PerfilModal } from './PerfilModal'
 
@@ -75,7 +76,7 @@ export function Layout({ children }: { children: ReactNode }) {
       <aside id="navegacion-principal" ref={(node) => { if (node) node.inert = !desktop && !menuAbierto }} className={cn('fixed inset-y-0 left-0 z-40 flex w-64 flex-col bg-brand-900 text-brand-100 shadow-xl transition-transform md:translate-x-0', menuAbierto ? 'translate-x-0' : '-translate-x-full')}>
         <div className="flex items-center gap-3 px-5 py-5">
           <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-white/10">
-            <Building2 className="h-5 w-5 text-white" />
+            <img src={logoTecho} alt="" className="h-7 w-7 object-contain" />
           </div>
           <div>
             <div className="text-sm font-semibold text-white">Central de Deudores</div>
